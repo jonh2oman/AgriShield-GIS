@@ -1,0 +1,638 @@
+<?php
+declare(strict_types=1);
+
+session_set_cookie_params([
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
+session_start();
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+
+function load_env(): void {
+    $candidates = [
+        __DIR__ . '/.env',
+        dirname(__DIR__) . '/repositories/AgriShield-GIS/.env',
+        dirname(__DIR__) . '/.env',
+    ];
+    foreach ($candidates as $file) {
+        if (!is_file($file)) continue;
+        $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#')) continue;
+            $pos = strpos($line, '=');
+            if ($pos === false) continue;
+            $key = trim(substr($line, 0, $pos));
+            $val = trim(substr($line, $pos + 1));
+            if (
+                (str_starts_with($val, "'") && str_ends_with($val, "'")) ||
+                (str_starts_with($val, '"') && str_ends_with($val, '"'))
+            ) {
+                $val = substr($val, 1, -1);
+            }
+            if (getenv($key) === false) {
+                putenv("$key=$val");
+                $_ENV[$key] = $val;
+            }
+        }
+        break;
+    }
+}
+
+load_env();
+
+function json_out(int $status, $data): void {
+    http_response_code($status);
+    echo json_encode($data, JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function read_json(): array {
+    $raw = file_get_contents('php://input');
+    if (!$raw) return [];
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function uuidv4(): string {
+    $data = random_bytes(16);
+    $data[6] = chr((ord($data[6]) & 0x0f) | 0x40);
+    $data[8] = chr((ord($data[8]) & 0x3f) | 0x80);
+    return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
+}
+
+function now_iso(): string {
+    return gmdate('Y-m-d\TH:i:s\Z');
+}
+
+function get_pdo(): PDO {
+    static $pdo = null;
+    if ($pdo !== null) return $pdo;
+
+    $host = getenv('MYSQL_HOST') ?: 'localhost';
+    $port = getenv('MYSQL_PORT') ?: '3306';
+    $db   = getenv('MYSQL_DATABASE') ?: '';
+    $user = getenv('MYSQL_USER') ?: '';
+    $pass = getenv('MYSQL_PASSWORD') ?: '';
+
+    try {
+        $dsn = "mysql:host=$host;port=$port;dbname=$db;charset=utf8mb4";
+        $pdo = new PDO($dsn, $user, $pass, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+    } catch (Throwable $e) {
+        json_out(500, ['error' => 'Database connection failed: ' . $e->getMessage()]);
+    }
+
+    init_schema($pdo);
+    return $pdo;
+}
+
+function init_schema(PDO $pdo): void {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS users (
+            id VARCHAR(36) PRIMARY KEY,
+            username VARCHAR(191) NOT NULL UNIQUE,
+            email VARCHAR(191) DEFAULT '',
+            password_hash VARCHAR(255) NOT NULL,
+            role VARCHAR(32) NOT NULL DEFAULT 'underwriter',
+            created_at VARCHAR(64) NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS farms (
+            id VARCHAR(36) PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            policy_number VARCHAR(128) DEFAULT '',
+            farm_type VARCHAR(128) DEFAULT 'Row Crop',
+            insured_name VARCHAR(255) DEFAULT '',
+            address VARCHAR(255) DEFAULT '',
+            center_lat DOUBLE DEFAULT 41.9779,
+            center_lng DOUBLE DEFAULT -93.6253,
+            zoom INT DEFAULT 16,
+            notes LONGTEXT,
+            created_by VARCHAR(36) DEFAULT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS zones (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            zone_type VARCHAR(128) DEFAULT 'Primary Coverage',
+            risk_tier VARCHAR(64) DEFAULT 'Low',
+            color VARCHAR(32) DEFAULT '#f59e0b',
+            fill_opacity DOUBLE DEFAULT 0.22,
+            visible INT DEFAULT 1,
+            coverage_limit DOUBLE DEFAULT 0,
+            deductible DOUBLE DEFAULT 0,
+            notes LONGTEXT,
+            geojson LONGTEXT NOT NULL,
+            area_sqm DOUBLE DEFAULT 0,
+            perimeter_m DOUBLE DEFAULT 0,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS features (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            zone_id VARCHAR(36) DEFAULT NULL,
+            feature_type VARCHAR(64) NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            subtype VARCHAR(128) DEFAULT '',
+            insured_value DOUBLE DEFAULT 0,
+            construction_type VARCHAR(128) DEFAULT '',
+            roof_type VARCHAR(128) DEFAULT '',
+            year_built VARCHAR(32) DEFAULT '',
+            irrigation VARCHAR(128) DEFAULT '',
+            notes LONGTEXT,
+            color VARCHAR(32) DEFAULT '#3b82f6',
+            geojson LONGTEXT NOT NULL,
+            area_sqm DOUBLE DEFAULT 0,
+            perimeter_m DOUBLE DEFAULT 0,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE,
+            FOREIGN KEY (zone_id) REFERENCES zones(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS settings (
+            `key` VARCHAR(64) PRIMARY KEY,
+            `value` LONGTEXT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $defaults = [
+        'units' => 'both',
+        'base_layer' => 'google_sat',
+        'native_zoom_cap' => 'auto',
+        'mapbox_token' => '',
+        'google_key' => '',
+        'custom_xyz_url' => '',
+    ];
+    $stmt = $pdo->prepare('INSERT IGNORE INTO settings (`key`, `value`) VALUES (?, ?)');
+    foreach ($defaults as $k => $v) {
+        $stmt->execute([$k, $v]);
+    }
+
+    $cnt = (int)$pdo->query('SELECT COUNT(*) FROM farms')->fetchColumn();
+    if ($cnt === 0) {
+        seed_sample_farm($pdo);
+    }
+}
+
+function seed_sample_farm(PDO $pdo): void {
+    $farmId = uuidv4();
+    $ts = now_iso();
+    $pdo->prepare("
+        INSERT INTO farms (id, name, policy_number, farm_type, insured_name, address,
+                           center_lat, center_lng, zoom, notes, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ")->execute([
+        $farmId,
+        'Heartland Heritage Farm (Sample)',
+        'AG-2026-04182',
+        'Row Crop',
+        'Miller Family Farms LLC',
+        'Story County, IA',
+        42.0205,
+        -93.7445,
+        16,
+        'Sample farm demonstrating buildings, fields, and underwriting zones. Edit or create your own farm anytime.',
+        $ts,
+        $ts,
+    ]);
+
+    $zone1Id = uuidv4();
+    $zone1Geo = json_encode([
+        'type' => 'Feature',
+        'properties' => new stdClass(),
+        'geometry' => [
+            'type' => 'Polygon',
+            'coordinates' => [[
+                [-93.7485, 42.0228], [-93.7410, 42.0228],
+                [-93.7410, 42.0182], [-93.7485, 42.0182], [-93.7485, 42.0228],
+            ]],
+        ],
+    ]);
+    $pdo->prepare("
+        INSERT INTO zones (id, farm_id, name, zone_type, risk_tier, color, fill_opacity,
+                           visible, coverage_limit, deductible, notes, geojson, area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ")->execute([
+        $zone1Id, $farmId, 'Zone A - Primary Farmstead & North Fields',
+        'Primary Coverage', 'Low', '#10b981', 0.18, 1, 2500000, 10000,
+        'Standard multi-peril crop & farmstead property coverage.', $zone1Geo, 317600.0, 2260.0, $ts,
+    ]);
+}
+
+function require_login(): void {
+    if (empty($_SESSION['user_id'])) {
+        json_out(401, ['error' => 'Authentication required']);
+    }
+}
+
+function require_admin(): void {
+    require_login();
+    if (($_SESSION['role'] ?? '') !== 'admin') {
+        json_out(403, ['error' => 'Admin privileges required']);
+    }
+}
+
+function get_farm_bundle(PDO $pdo, string $farmId): ?array {
+    $stmt = $pdo->prepare('SELECT * FROM farms WHERE id = ?');
+    $stmt->execute([$farmId]);
+    $farm = $stmt->fetch();
+    if (!$farm) return null;
+
+    $zStmt = $pdo->prepare('SELECT * FROM zones WHERE farm_id = ? ORDER BY created_at ASC');
+    $zStmt->execute([$farmId]);
+    $zones = $zStmt->fetchAll();
+    foreach ($zones as &$z) {
+        $z['geojson'] = json_decode($z['geojson'], true);
+        $z['visible'] = (bool)$z['visible'];
+    }
+
+    $fStmt = $pdo->prepare('SELECT * FROM features WHERE farm_id = ? ORDER BY created_at ASC');
+    $fStmt->execute([$farmId]);
+    $features = $fStmt->fetchAll();
+    foreach ($features as &$f) {
+        $f['geojson'] = json_decode($f['geojson'], true);
+    }
+
+    $farm['zones'] = $zones;
+    $farm['features'] = $features;
+    return $farm;
+}
+
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$route = trim($_GET['route'] ?? '', '/');
+$parts = $route === '' ? [] : explode('/', $route);
+
+// GET /api/health
+if ($method === 'GET' && $route === 'health') {
+    get_pdo();
+    json_out(200, ['ok' => true, 'engine' => 'mysql-php']);
+}
+
+$pdo = get_pdo();
+
+// Auth routes
+if ($method === 'GET' && $route === 'auth/me') {
+    $cnt = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+    if (empty($_SESSION['user_id'])) {
+        json_out(200, ['authenticated' => false, 'has_users' => $cnt > 0]);
+    }
+    json_out(200, [
+        'authenticated' => true,
+        'has_users' => $cnt > 0,
+        'user' => [
+            'id' => $_SESSION['user_id'],
+            'username' => $_SESSION['username'],
+            'email' => $_SESSION['email'] ?? '',
+            'role' => $_SESSION['role'] ?? 'underwriter',
+        ],
+    ]);
+}
+
+if ($method === 'POST' && $route === 'auth/register') {
+    $data = read_json();
+    $username = trim((string)($data['username'] ?? ''));
+    $password = (string)($data['password'] ?? '');
+    $email = trim((string)($data['email'] ?? ''));
+
+    if (strlen($username) < 3 || strlen($password) < 6) {
+        json_out(400, ['error' => 'Username (min 3 chars) and password (min 6 chars) are required']);
+    }
+
+    $cnt = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+    if ($cnt > 0 && ($_SESSION['role'] ?? '') !== 'admin') {
+        json_out(403, ['error' => 'Registration is closed. Ask an administrator to create your account.']);
+    }
+
+    $chk = $pdo->prepare('SELECT id FROM users WHERE username = ?');
+    $chk->execute([$username]);
+    if ($chk->fetch()) {
+        json_out(409, ['error' => 'Username already exists']);
+    }
+
+    $role = $cnt === 0 ? 'admin' : ($data['role'] ?? 'underwriter');
+    if (!in_array($role, ['admin', 'underwriter'], true)) $role = 'underwriter';
+
+    $userId = uuidv4();
+    $hash = password_hash($password, PASSWORD_DEFAULT);
+    $pdo->prepare('INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        ->execute([$userId, $username, $email, $hash, $role, now_iso()]);
+
+    if ($cnt === 0) {
+        $_SESSION['user_id'] = $userId;
+        $_SESSION['username'] = $username;
+        $_SESSION['email'] = $email;
+        $_SESSION['role'] = $role;
+    }
+
+    json_out(201, ['user' => ['id' => $userId, 'username' => $username, 'email' => $email, 'role' => $role]]);
+}
+
+if ($method === 'POST' && $route === 'auth/login') {
+    $data = read_json();
+    $username = trim((string)($data['username'] ?? ''));
+    $password = (string)($data['password'] ?? '');
+
+    $stmt = $pdo->prepare('SELECT * FROM users WHERE username = ?');
+    $stmt->execute([$username]);
+    $user = $stmt->fetch();
+
+    if (!$user || !password_verify($password, $user['password_hash'])) {
+        json_out(401, ['error' => 'Invalid username or password']);
+    }
+
+    $_SESSION['user_id'] = $user['id'];
+    $_SESSION['username'] = $user['username'];
+    $_SESSION['email'] = $user['email'] ?? '';
+    $_SESSION['role'] = $user['role'];
+
+    json_out(200, ['user' => [
+        'id' => $user['id'],
+        'username' => $user['username'],
+        'email' => $user['email'] ?? '',
+        'role' => $user['role'],
+    ]]);
+}
+
+if ($method === 'POST' && $route === 'auth/logout') {
+    session_destroy();
+    json_out(200, ['ok' => true]);
+}
+
+// Users (Admin)
+if ($method === 'GET' && $route === 'users') {
+    require_admin();
+    $rows = $pdo->query('SELECT id, username, email, role, created_at FROM users ORDER BY created_at ASC')->fetchAll();
+    json_out(200, $rows);
+}
+
+if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'users') {
+    require_admin();
+    if ($parts[1] === ($_SESSION['user_id'] ?? '')) {
+        json_out(400, ['error' => 'Cannot delete your own active account']);
+    }
+    $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$parts[1]]);
+    json_out(200, ['deleted' => $parts[1]]);
+}
+
+// Settings
+if ($route === 'settings') {
+    require_login();
+    if ($method === 'GET') {
+        $rows = $pdo->query('SELECT `key`, `value` FROM settings')->fetchAll();
+        $out = [];
+        foreach ($rows as $r) $out[$r['key']] = $r['value'];
+        json_out(200, $out);
+    }
+    if ($method === 'PUT') {
+        $data = read_json();
+        $stmt = $pdo->prepare('INSERT INTO settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)');
+        foreach ($data as $k => $v) {
+            $stmt->execute([$k, (string)$v]);
+        }
+        $rows = $pdo->query('SELECT `key`, `value` FROM settings')->fetchAll();
+        $out = [];
+        foreach ($rows as $r) $out[$r['key']] = $r['value'];
+        json_out(200, $out);
+    }
+}
+
+// Farms
+if ($route === 'farms') {
+    require_login();
+    if ($method === 'GET') {
+        $rows = $pdo->query("
+            SELECT f.*,
+                   (SELECT COUNT(*) FROM features WHERE farm_id = f.id AND feature_type = 'building') AS building_count,
+                   (SELECT COUNT(*) FROM features WHERE farm_id = f.id AND feature_type = 'field') AS field_count,
+                   (SELECT COUNT(*) FROM zones WHERE farm_id = f.id) AS zone_count
+            FROM farms f
+            ORDER BY f.updated_at DESC
+        ")->fetchAll();
+        json_out(200, $rows);
+    }
+    if ($method === 'POST') {
+        $data = read_json();
+        $farmId = uuidv4();
+        $ts = now_iso();
+        $pdo->prepare("
+            INSERT INTO farms (id, name, policy_number, farm_type, insured_name, address,
+                               center_lat, center_lng, zoom, notes, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([
+            $farmId,
+            $data['name'] ?? 'Untitled Farm',
+            $data['policy_number'] ?? '',
+            $data['farm_type'] ?? 'Row Crop',
+            $data['insured_name'] ?? '',
+            $data['address'] ?? '',
+            (float)($data['center_lat'] ?? 41.9779),
+            (float)($data['center_lng'] ?? -93.6253),
+            (int)($data['zoom'] ?? 16),
+            $data['notes'] ?? '',
+            $_SESSION['user_id'] ?? null,
+            $ts,
+            $ts,
+        ]);
+        json_out(201, get_farm_bundle($pdo, $farmId));
+    }
+}
+
+if (count($parts) === 2 && $parts[0] === 'farms') {
+    require_login();
+    $farmId = $parts[1];
+    if ($method === 'GET') {
+        $bundle = get_farm_bundle($pdo, $farmId);
+        if (!$bundle) json_out(404, ['error' => 'Farm not found']);
+        json_out(200, $bundle);
+    }
+    if ($method === 'PUT') {
+        $data = read_json();
+        $allowed = ['name', 'policy_number', 'farm_type', 'insured_name', 'address', 'center_lat', 'center_lng', 'zoom', 'notes'];
+        $sets = [];
+        $vals = [];
+        foreach ($allowed as $k) {
+            if (array_key_exists($k, $data)) {
+                $sets[] = "`$k` = ?";
+                $vals[] = $data[$k];
+            }
+        }
+        if (empty($sets)) json_out(400, ['error' => 'No valid fields']);
+        $sets[] = '`updated_at` = ?';
+        $vals[] = now_iso();
+        $vals[] = $farmId;
+        $pdo->prepare('UPDATE farms SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
+        json_out(200, get_farm_bundle($pdo, $farmId));
+    }
+    if ($method === 'DELETE') {
+        $pdo->prepare('DELETE FROM farms WHERE id = ?')->execute([$farmId]);
+        json_out(200, ['deleted' => $farmId]);
+    }
+}
+
+// POST /api/farms/<id>/zones
+if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'zones') {
+    require_login();
+    $farmId = $parts[1];
+    $data = read_json();
+    $zoneId = uuidv4();
+    $ts = now_iso();
+    $pdo->prepare("
+        INSERT INTO zones (id, farm_id, name, zone_type, risk_tier, color, fill_opacity,
+                           visible, coverage_limit, deductible, notes, geojson,
+                           area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ")->execute([
+        $zoneId,
+        $farmId,
+        $data['name'] ?? 'New Underwriting Zone',
+        $data['zone_type'] ?? 'Primary Coverage',
+        $data['risk_tier'] ?? 'Low',
+        $data['color'] ?? '#f59e0b',
+        (float)($data['fill_opacity'] ?? 0.22),
+        !empty($data['visible'] ?? true) ? 1 : 0,
+        (float)($data['coverage_limit'] ?? 0),
+        (float)($data['deductible'] ?? 0),
+        $data['notes'] ?? '',
+        json_encode($data['geojson']),
+        (float)($data['area_sqm'] ?? 0),
+        (float)($data['perimeter_m'] ?? 0),
+        $ts,
+    ]);
+    $pdo->prepare('UPDATE farms SET updated_at = ? WHERE id = ?')->execute([$ts, $farmId]);
+    $stmt = $pdo->prepare('SELECT * FROM zones WHERE id = ?');
+    $stmt->execute([$zoneId]);
+    $row = $stmt->fetch();
+    $row['geojson'] = json_decode($row['geojson'], true);
+    $row['visible'] = (bool)$row['visible'];
+    json_out(201, $row);
+}
+
+// PUT/DELETE /api/zones/<id>
+if (count($parts) === 2 && $parts[0] === 'zones') {
+    require_login();
+    $zoneId = $parts[1];
+    if ($method === 'PUT') {
+        $data = read_json();
+        $allowed = ['name', 'zone_type', 'risk_tier', 'color', 'fill_opacity', 'visible', 'coverage_limit', 'deductible', 'notes', 'geojson', 'area_sqm', 'perimeter_m'];
+        $sets = [];
+        $vals = [];
+        foreach ($allowed as $k) {
+            if (array_key_exists($k, $data)) {
+                $sets[] = "`$k` = ?";
+                if ($k === 'geojson') $vals[] = json_encode($data[$k]);
+                elseif ($k === 'visible') $vals[] = $data[$k] ? 1 : 0;
+                else $vals[] = $data[$k];
+            }
+        }
+        if (empty($sets)) json_out(400, ['error' => 'No valid fields']);
+        $vals[] = $zoneId;
+        $pdo->prepare('UPDATE zones SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
+        $stmt = $pdo->prepare('SELECT * FROM zones WHERE id = ?');
+        $stmt->execute([$zoneId]);
+        $row = $stmt->fetch();
+        $pdo->prepare('UPDATE farms SET updated_at = ? WHERE id = ?')->execute([now_iso(), $row['farm_id']]);
+        $row['geojson'] = json_decode($row['geojson'], true);
+        $row['visible'] = (bool)$row['visible'];
+        json_out(200, $row);
+    }
+    if ($method === 'DELETE') {
+        $pdo->prepare('DELETE FROM zones WHERE id = ?')->execute([$zoneId]);
+        json_out(200, ['deleted' => $zoneId]);
+    }
+}
+
+// POST /api/farms/<id>/features
+if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'features') {
+    require_login();
+    $farmId = $parts[1];
+    $data = read_json();
+    $featId = uuidv4();
+    $ts = now_iso();
+    $pdo->prepare("
+        INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype,
+                              insured_value, construction_type, roof_type, year_built,
+                              irrigation, notes, color, geojson, area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ")->execute([
+        $featId,
+        $farmId,
+        !empty($data['zone_id']) ? $data['zone_id'] : null,
+        $data['feature_type'] ?? 'building',
+        $data['name'] ?? 'Untitled Feature',
+        $data['subtype'] ?? '',
+        (float)($data['insured_value'] ?? 0),
+        $data['construction_type'] ?? '',
+        $data['roof_type'] ?? '',
+        $data['year_built'] ?? '',
+        $data['irrigation'] ?? '',
+        $data['notes'] ?? '',
+        $data['color'] ?? '#3b82f6',
+        json_encode($data['geojson']),
+        (float)($data['area_sqm'] ?? 0),
+        (float)($data['perimeter_m'] ?? 0),
+        $ts,
+    ]);
+    $pdo->prepare('UPDATE farms SET updated_at = ? WHERE id = ?')->execute([$ts, $farmId]);
+    $stmt = $pdo->prepare('SELECT * FROM features WHERE id = ?');
+    $stmt->execute([$featId]);
+    $row = $stmt->fetch();
+    $row['geojson'] = json_decode($row['geojson'], true);
+    json_out(201, $row);
+}
+
+// PUT/DELETE /api/features/<id>
+if (count($parts) === 2 && $parts[0] === 'features') {
+    require_login();
+    $featId = $parts[1];
+    if ($method === 'PUT') {
+        $data = read_json();
+        $allowed = ['zone_id', 'feature_type', 'name', 'subtype', 'insured_value', 'construction_type', 'roof_type', 'year_built', 'irrigation', 'notes', 'color', 'geojson', 'area_sqm', 'perimeter_m'];
+        $sets = [];
+        $vals = [];
+        foreach ($allowed as $k) {
+            if (array_key_exists($k, $data)) {
+                $sets[] = "`$k` = ?";
+                if ($k === 'geojson') $vals[] = json_encode($data[$k]);
+                elseif ($k === 'zone_id' && empty($data[$k])) $vals[] = null;
+                else $vals[] = $data[$k];
+            }
+        }
+        if (empty($sets)) json_out(400, ['error' => 'No valid fields']);
+        $vals[] = $featId;
+        $pdo->prepare('UPDATE features SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
+        $stmt = $pdo->prepare('SELECT * FROM features WHERE id = ?');
+        $stmt->execute([$featId]);
+        $row = $stmt->fetch();
+        $pdo->prepare('UPDATE farms SET updated_at = ? WHERE id = ?')->execute([now_iso(), $row['farm_id']]);
+        $row['geojson'] = json_decode($row['geojson'], true);
+        json_out(200, $row);
+    }
+    if ($method === 'DELETE') {
+        $pdo->prepare('DELETE FROM features WHERE id = ?')->execute([$featId]);
+        json_out(200, ['deleted' => $featId]);
+    }
+}
+
+json_out(404, ['error' => 'Endpoint not found']);
