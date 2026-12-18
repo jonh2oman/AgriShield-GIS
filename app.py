@@ -56,7 +56,14 @@ def admin_required(fn):
 # --- Static Frontend ---
 @app.get("/")
 def index():
-    return send_from_directory(PUBLIC_DIR, "index.html")
+    index_path = os.path.join(PUBLIC_DIR, "index.html")
+    with open(index_path, "r", encoding="utf-8") as f:
+        html = f.read()
+    prefix = (request.script_root or "").rstrip("/")
+    if prefix:
+        html = html.replace('href="/styles.css"', f'href="{prefix}/styles.css"')
+        html = html.replace('src="/app.js"', f'src="{prefix}/app.js"')
+    return html
 
 
 @app.get("/api/health")

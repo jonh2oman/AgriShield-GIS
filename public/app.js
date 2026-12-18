@@ -85,8 +85,11 @@
   }
 
   // --- API Client ---
+  const API_BASE = window.location.pathname.replace(/\/+$/, '');
+
   async function api(url, options = {}) {
-    const res = await fetch(url, {
+    const fullUrl = url.startsWith('/api/') ? `${API_BASE}${url}` : url;
+    const res = await fetch(fullUrl, {
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       ...options,
