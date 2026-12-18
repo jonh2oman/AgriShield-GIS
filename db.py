@@ -145,6 +145,8 @@ def init_db():
             roof_type VARCHAR(128) DEFAULT '',
             year_built VARCHAR(32) DEFAULT '',
             irrigation VARCHAR(128) DEFAULT '',
+            capacity VARCHAR(128) DEFAULT '',
+            silo_height VARCHAR(64) DEFAULT '',
             notes {text_type},
             color VARCHAR(32) DEFAULT '#3b82f6',
             geojson {text_type} NOT NULL,
@@ -165,6 +167,13 @@ def init_db():
 
     for stmt in statements:
         conn.execute(stmt)
+
+    # Safe migrations for existing databases
+    for col_def in ["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"]:
+        try:
+            conn.execute(f"ALTER TABLE features ADD COLUMN {col_def}")
+        except Exception:
+            pass
 
     defaults = {
         "units": "both",

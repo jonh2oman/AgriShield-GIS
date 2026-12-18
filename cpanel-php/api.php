@@ -159,6 +159,8 @@ function init_schema(PDO $pdo): void {
             roof_type VARCHAR(128) DEFAULT '',
             year_built VARCHAR(32) DEFAULT '',
             irrigation VARCHAR(128) DEFAULT '',
+            capacity VARCHAR(128) DEFAULT '',
+            silo_height VARCHAR(64) DEFAULT '',
             notes LONGTEXT,
             color VARCHAR(32) DEFAULT '#3b82f6',
             geojson LONGTEXT NOT NULL,
@@ -176,6 +178,14 @@ function init_schema(PDO $pdo): void {
             `value` LONGTEXT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
+
+    foreach (["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"] as $colDef) {
+        try {
+            $pdo->exec("ALTER TABLE features ADD COLUMN $colDef");
+        } catch (Throwable $e) {
+            // Column already exists
+        }
+    }
 
     $defaults = [
         'units' => 'both',
@@ -573,8 +583,8 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
     $pdo->prepare("
         INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype,
                               insured_value, construction_type, roof_type, year_built,
-                              irrigation, notes, color, geojson, area_sqm, perimeter_m, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              irrigation, capacity, silo_height, notes, color, geojson, area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ")->execute([
         $featId,
         $farmId,
@@ -587,6 +597,8 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
         $data['roof_type'] ?? '',
         $data['year_built'] ?? '',
         $data['irrigation'] ?? '',
+        $data['capacity'] ?? '',
+        $data['silo_height'] ?? '',
         $data['notes'] ?? '',
         $data['color'] ?? '#3b82f6',
         json_encode($data['geojson']),
@@ -608,7 +620,7 @@ if (count($parts) === 2 && $parts[0] === 'features') {
     $featId = $parts[1];
     if ($method === 'PUT') {
         $data = read_json();
-        $allowed = ['zone_id', 'feature_type', 'name', 'subtype', 'insured_value', 'construction_type', 'roof_type', 'year_built', 'irrigation', 'notes', 'color', 'geojson', 'area_sqm', 'perimeter_m'];
+        $allowed = ['zone_id', 'feature_type', 'name', 'subtype', 'insured_value', 'construction_type', 'roof_type', 'year_built', 'irrigation', 'capacity', 'silo_height', 'notes', 'color', 'geojson', 'area_sqm', 'perimeter_m'];
         $sets = [];
         $vals = [];
         foreach ($allowed as $k) {

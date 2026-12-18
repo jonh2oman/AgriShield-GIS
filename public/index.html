@@ -164,6 +164,9 @@
           <button type="button" class="draw-btn" data-draw="building" title="Draw Building Polygon">
             <span class="dot dot-building"></span> Building
           </button>
+          <button type="button" class="draw-btn" data-draw="silo" title="Draw Circular Silo / Grain Bin">
+            <span class="dot dot-silo"></span> Silo / Bin
+          </button>
           <button type="button" class="draw-btn" data-draw="field" title="Draw Field / Parcel Polygon">
             <span class="dot dot-field"></span> Field
           </button>
@@ -172,6 +175,9 @@
           </button>
           <button type="button" class="draw-btn" data-draw="boundary" title="Draw Farm Property Border">
             <span class="dot dot-boundary"></span> Property Border
+          </button>
+          <button type="button" class="draw-btn" data-draw="measure" title="Measure distance between structures">
+            <span class="dot dot-measure"></span> Measure Line
           </button>
           <div class="toolbar-sep"></div>
           <button type="button" id="btn-edit-mode" class="draw-btn" title="Edit existing polygon vertices">
@@ -236,6 +242,11 @@
               <span>Buildings Layer</span>
             </label>
             <label class="check-row">
+              <input type="checkbox" id="toggle-silos" checked />
+              <span class="swatch-inline" style="background:#06b6d4"></span>
+              <span>Silos &amp; Grain Bins Layer</span>
+            </label>
+            <label class="check-row">
               <input type="checkbox" id="toggle-fields" checked />
               <span class="swatch-inline" style="background:#22c55e"></span>
               <span>Fields &amp; Crops Layer</span>
@@ -244,6 +255,11 @@
               <input type="checkbox" id="toggle-boundaries" checked />
               <span class="swatch-inline" style="background:#a855f7"></span>
               <span>Property Borders Layer</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-measures" checked />
+              <span class="swatch-inline" style="background:#f43f5e"></span>
+              <span>Distance Measurements</span>
             </label>
           </div>
         </div>
@@ -292,7 +308,7 @@
           </label>
           <label class="check-row">
             <input type="checkbox" id="exp-buildings" checked />
-            <span>Buildings Layer</span>
+            <span>Buildings &amp; Silos Layer</span>
           </label>
           <label class="check-row">
             <input type="checkbox" id="exp-fields" checked />
@@ -301,6 +317,10 @@
           <label class="check-row">
             <input type="checkbox" id="exp-boundaries" checked />
             <span>Property Borders Layer</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="exp-measures" checked />
+            <span>Distance Measurements</span>
           </label>
           <div class="export-zones-header">Underwriting Zone Layers:</div>
           <div id="export-zones-checklist" class="export-zones-checklist"></div>
@@ -454,6 +474,24 @@
             <button type="submit" class="btn btn-primary btn-sm">Create User</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Free-Form Notes Display Modal -->
+  <div id="notes-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:560px">
+      <div class="modal-header">
+        <h3 id="notes-modal-title">Building Notes</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="notes-modal">✕</button>
+      </div>
+      <div class="modal-body form-grid">
+        <div id="notes-modal-meta" class="muted-text"></div>
+        <textarea id="notes-modal-text" rows="10" placeholder="Enter detailed free-form underwriting notes, hazards, roof condition, electrical/heating details, separation notes..."></textarea>
+        <div class="form-actions">
+          <button type="button" id="btn-save-notes-modal" class="btn btn-primary btn-sm">Save Notes</button>
+          <button type="button" class="btn btn-ghost btn-sm modal-close" data-close="notes-modal">Close</button>
+        </div>
       </div>
     </div>
   </div>

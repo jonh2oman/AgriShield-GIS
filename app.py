@@ -462,8 +462,8 @@ def create_feature(farm_id):
         """
         INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype,
                               insured_value, construction_type, roof_type, year_built,
-                              irrigation, notes, color, geojson, area_sqm, perimeter_m, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              irrigation, capacity, silo_height, notes, color, geojson, area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             feat_id,
@@ -477,6 +477,8 @@ def create_feature(farm_id):
             data.get("roof_type", ""),
             data.get("year_built", ""),
             data.get("irrigation", ""),
+            data.get("capacity", ""),
+            data.get("silo_height", ""),
             data.get("notes", ""),
             data.get("color", "#3b82f6"),
             json.dumps(data["geojson"]),
@@ -507,6 +509,8 @@ def update_feature(feat_id):
         "roof_type",
         "year_built",
         "irrigation",
+        "capacity",
+        "silo_height",
         "notes",
         "color",
         "geojson",

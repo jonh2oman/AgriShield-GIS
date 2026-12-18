@@ -21,8 +21,10 @@
     layerVisibility: {
       labels: true,
       buildings: true,
+      silos: true,
       fields: true,
       boundaries: true,
+      measures: true,
     },
   };
 
@@ -33,8 +35,10 @@
 
   const zoneLayerGroups = new Map(); // zoneId -> L.LayerGroup
   const buildingsGroup = L.layerGroup();
+  const silosGroup = L.layerGroup();
   const fieldsGroup = L.layerGroup();
   const boundariesGroup = L.layerGroup();
+  const measuresGroup = L.layerGroup();
   const layerIndex = new Map(); // "zone:<id>" | "feature:<id>" -> L.Layer
 
   // --- Helpers: Units & Formatting ---
@@ -75,6 +79,11 @@
 
   function computeGeoMetrics(geojsonFeature) {
     try {
+      const geomType = geojsonFeature?.geometry?.type;
+      if (geomType === 'LineString' || geomType === 'MultiLineString') {
+        const perimeter_m = turf.length(geojsonFeature, { units: 'kilometers' }) * 1000;
+        return { area_sqm: 0, perimeter_m };
+      }
       const area_sqm = turf.area(geojsonFeature);
       const line = turf.polygonToLine(geojsonFeature);
       const perimeter_m = turf.length(line, { units: 'kilometers' }) * 1000;
@@ -116,8 +125,10 @@
     });
 
     buildingsGroup.addTo(map);
+    silosGroup.addTo(map);
     fieldsGroup.addTo(map);
     boundariesGroup.addTo(map);
+    measuresGroup.addTo(map);
 
     map.on('mousemove', (e) => {
       document.getElementById('hud-coords').textContent =
@@ -130,12 +141,24 @@
 
     // Geoman Draw Events
     map.on('pm:create', handleShapeCreated);
-    map.on('pm:drawstart', ({ workingLayer }) => {
+    map.on('pm:drawstart', ({ workingLayer, shape }) => {
       const liveEl = document.getElementById('live-measure');
       liveEl.classList.remove('hidden');
-      liveEl.textContent = 'Click points on map to draw polygon...';
-      workingLayer.on('pm:vertexadded', () => updateLiveMeasure(workingLayer));
-      workingLayer.on('pm:snapdrag', () => updateLiveMeasure(workingLayer));
+      if (shape === 'Circle') {
+        liveEl.textContent = 'Click center of silo and drag to outer edge...';
+        workingLayer.on('pm:centerplaced', () => updateLiveCircleMeasure(workingLayer));
+        map.on('mousemove', () => {
+          if (state.activeDrawMode === 'silo') updateLiveCircleMeasure(workingLayer);
+        });
+      } else if (shape === 'Line') {
+        liveEl.textContent = 'Click start point, then click end point (double-click to finish)...';
+        workingLayer.on('pm:vertexadded', () => updateLiveLineMeasure(workingLayer));
+        workingLayer.on('pm:snapdrag', () => updateLiveLineMeasure(workingLayer));
+      } else {
+        liveEl.textContent = 'Click points on map to draw polygon...';
+        workingLayer.on('pm:vertexadded', () => updateLiveMeasure(workingLayer));
+        workingLayer.on('pm:snapdrag', () => updateLiveMeasure(workingLayer));
+      }
     });
     map.on('pm:drawend', () => {
       document.getElementById('live-measure').classList.add('hidden');
@@ -156,6 +179,25 @@
     const liveEl = document.getElementById('live-measure');
     const isBldg = state.activeDrawMode === 'building';
     liveEl.textContent = `Area: ${formatArea(area_sqm, isBldg)} | Perimeter: ${formatLength(perimeter_m)}`;
+  }
+
+  function updateLiveCircleMeasure(workingLayer) {
+    if (!workingLayer || !workingLayer.getRadius) return;
+    const r = workingLayer.getRadius();
+    if (!r || r <= 0) return;
+    const area_sqm = Math.PI * r * r;
+    const diam_m = r * 2;
+    const liveEl = document.getElementById('live-measure');
+    liveEl.textContent = `Diameter: ${formatLength(diam_m)} | Footprint: ${formatArea(area_sqm, true)}`;
+  }
+
+  function updateLiveLineMeasure(workingLayer) {
+    const latlngs = workingLayer.getLatLngs();
+    if (!latlngs || latlngs.length < 2) return;
+    const line = turf.lineString(latlngs.map((ll) => [ll.lng, ll.lat]));
+    const { perimeter_m } = computeGeoMetrics(line);
+    const liveEl = document.getElementById('live-measure');
+    liveEl.textContent = `Distance: ${formatLength(perimeter_m)}`;
   }
 
   function setBaseLayer(key) {
@@ -300,21 +342,25 @@
 
     const colorMap = {
       building: '#3b82f6',
+      silo: '#06b6d4',
       field: '#22c55e',
       zone: '#f59e0b',
       boundary: '#a855f7',
+      measure: '#f43f5e',
     };
 
-    map.pm.enableDraw('Polygon', {
+    const pmShape = mode === 'silo' ? 'Circle' : mode === 'measure' ? 'Line' : 'Polygon';
+
+    map.pm.enableDraw(pmShape, {
       snappable: true,
       snapDistance: 15,
-      templineStyle: { color: colorMap[mode], weight: 2 },
+      templineStyle: { color: colorMap[mode], weight: mode === 'measure' ? 3 : 2, dashArray: mode === 'measure' ? [6, 4] : null },
       hintlineStyle: { color: colorMap[mode], dashArray: [5, 5] },
       pathOptions: {
         color: colorMap[mode],
         fillColor: colorMap[mode],
-        fillOpacity: mode === 'boundary' ? 0.05 : 0.28,
-        weight: mode === 'zone' || mode === 'boundary' ? 3 : 2,
+        fillOpacity: mode === 'boundary' ? 0.05 : mode === 'silo' ? 0.42 : 0.28,
+        weight: mode === 'zone' || mode === 'boundary' || mode === 'measure' ? 3 : 2,
       },
     });
   }
@@ -328,7 +374,15 @@
   async function handleShapeCreated(e) {
     const mode = state.activeDrawMode;
     const layer = e.layer;
-    const geojson = layer.toGeoJSON();
+    let geojson;
+    if (mode === 'silo' && layer.getRadius) {
+      const c = layer.getLatLng();
+      const radiusM = layer.getRadius();
+      geojson = turf.circle([c.lng, c.lat], radiusM / 1000, { steps: 64, units: 'kilometers' });
+      geojson.properties = { is_circle: true, radius_m: radiusM, center: [c.lng, c.lat] };
+    } else {
+      geojson = layer.toGeoJSON();
+    }
     map.removeLayer(layer); // We will re-render from DB record
 
     const { area_sqm, perimeter_m } = computeGeoMetrics(geojson);
@@ -358,8 +412,10 @@
     } else {
       const defaults = {
         building: { name: 'New Building', subtype: 'Barn', color: '#3b82f6' },
+        silo: { name: 'New Silo / Grain Bin', subtype: 'Grain Bin', color: '#06b6d4', construction_type: 'Galvanized Steel' },
         field: { name: 'New Field', subtype: 'Corn', color: '#22c55e' },
         boundary: { name: 'Farm Property Border', subtype: 'Perimeter', color: '#a855f7' },
+        measure: { name: `Distance (${formatLength(perimeter_m)})`, subtype: 'Structure Separation', color: '#f43f5e' },
       };
       const d = defaults[mode] || defaults.building;
       const created = await api(`/api/farms/${farmId}/features`, {
@@ -368,6 +424,7 @@
           feature_type: mode,
           name: d.name,
           subtype: d.subtype,
+          construction_type: d.construction_type || '',
           color: d.color,
           geojson,
           area_sqm,
@@ -424,8 +481,10 @@
     zoneLayerGroups.forEach((grp) => map.removeLayer(grp));
     zoneLayerGroups.clear();
     buildingsGroup.clearLayers();
+    silosGroup.clearLayers();
     fieldsGroup.clearLayers();
     boundariesGroup.clearLayers();
+    measuresGroup.clearLayers();
     layerIndex.clear();
   }
 
@@ -461,31 +520,45 @@
       if (z.visible) grp.addTo(map);
     }
 
-    // 2. Render Features (Buildings, Fields, Borders)
+    // 2. Render Features (Buildings, Silos, Fields, Borders, Measurements)
     for (const f of state.currentFarm.features || []) {
       const isBoundary = f.feature_type === 'boundary';
+      const isMeasure = f.feature_type === 'measure';
+      const isBldg = f.feature_type === 'building';
+      const isSilo = f.feature_type === 'silo';
+
       const layer = L.geoJSON(f.geojson, {
         style: {
           color: f.color,
-          weight: isBoundary ? 3 : 2,
+          weight: isBoundary || isMeasure ? 3 : 2,
+          dashArray: isMeasure ? '6, 5' : null,
           fillColor: f.color,
-          fillOpacity: isBoundary ? 0.04 : f.feature_type === 'building' ? 0.42 : 0.25,
+          fillOpacity: isBoundary ? 0.04 : isBldg || isSilo ? 0.42 : 0.25,
         },
       }).getLayers()[0];
 
       if (!layer) continue;
 
-      const isBldg = f.feature_type === 'building';
-      const valLine = f.insured_value ? `<br/>Insured: ${formatCurrency(f.insured_value)}` : '';
-      layer.bindTooltip(
-        `<strong>${f.name}</strong> (${f.subtype || f.feature_type})<br/>${formatArea(f.area_sqm, isBldg)}${valLine}`,
-        { sticky: true }
-      );
+      if (isMeasure) {
+        layer.bindTooltip(
+          `${escapeHtml(f.name)}<br/>${formatLength(f.perimeter_m)}`,
+          { permanent: true, direction: 'center', className: 'measure-label-tooltip' }
+        );
+      } else {
+        const valLine = f.insured_value ? `<br/>Insured: ${formatCurrency(f.insured_value)}` : '';
+        const capLine = isSilo && f.capacity ? `<br/>Capacity: ${escapeHtml(f.capacity)}` : '';
+        layer.bindTooltip(
+          `<strong>${escapeHtml(f.name)}</strong> (${escapeHtml(f.subtype || f.feature_type)})<br/>${formatArea(f.area_sqm, isBldg || isSilo)}${capLine}${valLine}`,
+          { sticky: true }
+        );
+      }
       layer.on('click', () => openInspector('feature', f.id));
       layer.on('pm:edit', () => handleLayerEdited('feature', f.id, layer));
 
-      if (f.feature_type === 'building') buildingsGroup.addLayer(layer);
+      if (isBldg) buildingsGroup.addLayer(layer);
+      else if (isSilo) silosGroup.addLayer(layer);
       else if (f.feature_type === 'field') fieldsGroup.addLayer(layer);
+      else if (isMeasure) measuresGroup.addLayer(layer);
       else boundariesGroup.addLayer(layer);
 
       layerIndex.set(`feature:${f.id}`, layer);
@@ -500,11 +573,17 @@
     if (state.layerVisibility.buildings) buildingsGroup.addTo(map);
     else map.removeLayer(buildingsGroup);
 
+    if (state.layerVisibility.silos) silosGroup.addTo(map);
+    else map.removeLayer(silosGroup);
+
     if (state.layerVisibility.fields) fieldsGroup.addTo(map);
     else map.removeLayer(fieldsGroup);
 
     if (state.layerVisibility.boundaries) boundariesGroup.addTo(map);
     else map.removeLayer(boundariesGroup);
+
+    if (state.layerVisibility.measures) measuresGroup.addTo(map);
+    else map.removeLayer(measuresGroup);
   }
 
   function renderLayerLists() {
@@ -566,19 +645,30 @@
         item.className =
           'layer-item' +
           (state.selectedItem?.kind === 'feature' && state.selectedItem?.id === f.id ? ' selected' : '');
-        const isBldg = f.feature_type === 'building';
+        const isSmallArea = f.feature_type === 'building' || f.feature_type === 'silo';
+        const isMeasure = f.feature_type === 'measure';
+        const subMetric = isMeasure ? formatLength(f.perimeter_m) : formatArea(f.area_sqm, isSmallArea);
+        const hasNotes = (f.notes || '').trim().length > 0;
         item.innerHTML = `
           <div class="layer-item-left">
             <span class="swatch-inline" style="background:${f.color}"></span>
             <div style="min-width:0">
               <div class="layer-item-title">${escapeHtml(f.name)}</div>
-              <div class="layer-item-sub">${f.subtype || f.feature_type} · ${formatArea(f.area_sqm, isBldg)}</div>
+              <div class="layer-item-sub">${escapeHtml(f.subtype || f.feature_type)} · ${subMetric}</div>
             </div>
           </div>
           <div class="layer-item-actions">
+            ${hasNotes ? `<button type="button" class="btn btn-ghost btn-xs btn-note-pop" title="View Free-Form Notes">Notes</button>` : ''}
             <span class="layer-item-sub">${f.insured_value ? formatCurrency(f.insured_value) : ''}</span>
           </div>
         `;
+        const noteBtn = item.querySelector('.btn-note-pop');
+        if (noteBtn) {
+          noteBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            openNotesModal(f.id);
+          });
+        }
         item.addEventListener('click', () => {
           zoomToLayer('feature', f.id);
           openInspector('feature', f.id);
@@ -600,7 +690,7 @@
     const features = state.currentFarm.features || [];
     const zones = state.currentFarm.zones || [];
 
-    const buildings = features.filter((f) => f.feature_type === 'building');
+    const buildings = features.filter((f) => f.feature_type === 'building' || f.feature_type === 'silo');
     const fields = features.filter((f) => f.feature_type === 'field');
 
     const bldgVal = buildings.reduce((s, b) => s + (Number(b.insured_value) || 0), 0);
@@ -691,15 +781,33 @@
       const f = state.currentFarm.features.find((x) => x.id === id);
       if (!f) return;
       const isBldg = f.feature_type === 'building';
+      const isSilo = f.feature_type === 'silo';
+      const isMeasure = f.feature_type === 'measure';
       document.getElementById('inspector-title').textContent = isBldg
         ? 'Building Asset'
+        : isSilo
+        ? 'Silo / Grain Bin'
+        : isMeasure
+        ? 'Distance Measurement'
         : f.feature_type === 'field'
         ? 'Field / Parcel'
         : 'Property Border';
-      meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}`;
+
+      if (isMeasure) {
+        meas.innerHTML = `Measured Distance: <strong>${formatLength(f.perimeter_m)}</strong>`;
+      } else if (isSilo) {
+        const radiusM = f.geojson?.properties?.radius_m || Math.sqrt((f.area_sqm || 0) / Math.PI);
+        meas.innerHTML = `Diameter: ${formatLength(radiusM * 2)}<br/>Footprint: ${formatArea(f.area_sqm, true)}<br/>Circumference: ${formatLength(f.perimeter_m)}`;
+      } else {
+        meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}`;
+      }
 
       const subtypeOptions = isBldg
         ? ['Barn', 'Machine Shed', 'Silo / Grain Bin', 'Farmhouse', 'Milking Parlor', 'Poultry House', 'Greenhouse', 'Storage / Warehouse', 'Other']
+        : isSilo
+        ? ['Grain Bin', 'Tower Silo', 'Bunker / Trench', 'Feed Tank', 'Liquid / Slurry Tank', 'Other']
+        : isMeasure
+        ? ['Structure Separation', 'Setback Distance', 'Utility / Road Clearance', 'Other']
         : f.feature_type === 'field'
         ? ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other']
         : ['Perimeter', 'Easement', 'Fence Line'];
@@ -709,21 +817,29 @@
         .join('');
 
       form.innerHTML = `
-        <label><span>Name</span><input type="text" id="ins-name" value="${escapeAttr(f.name)}" required /></label>
+        <label><span>Name / Label</span><input type="text" id="ins-name" value="${escapeAttr(f.name)}" required /></label>
         <div class="form-row-2">
           <label><span>Category / Type</span>
             <select id="ins-subtype">
               ${subtypeOptions.map((o) => `<option value="${o}" ${f.subtype === o ? 'selected' : ''}>${o}</option>`).join('')}
             </select>
           </label>
-          <label><span>Insured Value ($)</span><input type="number" id="ins-val" value="${f.insured_value || 0}" /></label>
+          ${
+            isMeasure
+              ? `<label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>`
+              : `<label><span>Insured Value ($)</span><input type="number" id="ins-val" value="${f.insured_value || 0}" /></label>`
+          }
         </div>
-        <label><span>Assigned Underwriting Zone</span>
-          <select id="ins-zone-id">
-            <option value="">-- Unassigned --</option>
-            ${zoneOptions}
-          </select>
-        </label>
+        ${
+          !isMeasure
+            ? `<label><span>Assigned Underwriting Zone</span>
+                <select id="ins-zone-id">
+                  <option value="">-- Unassigned --</option>
+                  ${zoneOptions}
+                </select>
+              </label>`
+            : ''
+        }
         ${
           isBldg
             ? `
@@ -733,32 +849,63 @@
           </div>
           <label><span>Year Built</span><input type="text" id="ins-year" value="${escapeAttr(f.year_built || '')}" placeholder="e.g. 2016" /></label>
         `
-            : `
-          <label><span>Irrigation / Drainage</span><input type="text" id="ins-irrig" value="${escapeAttr(f.irrigation || '')}" placeholder="Center Pivot, Dryland, Tile" /></label>
+            : isSilo
+            ? `
+          <div class="form-row-2">
+            <label><span>Construction</span>
+              <select id="ins-const">
+                ${['Galvanized Steel', 'Concrete Stave', 'Poured Concrete', 'Glass-Lined Steel', 'Fiberglass', 'Other']
+                  .map((c) => `<option value="${c}" ${f.construction_type === c ? 'selected' : ''}>${c}</option>`)
+                  .join('')}
+              </select>
+            </label>
+            <label><span>Capacity</span><input type="text" id="ins-capacity" value="${escapeAttr(f.capacity || '')}" placeholder="e.g. 25,000 bu / 400 tons" /></label>
+          </div>
+          <div class="form-row-2">
+            <label><span>Height</span><input type="text" id="ins-silo-height" value="${escapeAttr(f.silo_height || '')}" placeholder="e.g. 60 ft / 18 m" /></label>
+            <label><span>Year Built</span><input type="text" id="ins-year" value="${escapeAttr(f.year_built || '')}" placeholder="e.g. 2019" /></label>
+          </div>
         `
+            : f.feature_type === 'field'
+            ? `<label><span>Irrigation / Drainage</span><input type="text" id="ins-irrig" value="${escapeAttr(f.irrigation || '')}" placeholder="Center Pivot, Dryland, Tile" /></label>`
+            : ''
         }
-        <label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>
-        <label><span>Notes</span><textarea id="ins-notes" rows="2">${escapeHtml(f.notes || '')}</textarea></label>
+        ${!isMeasure ? `<label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>` : ''}
+        <label>
+          <span style="display:flex;justify-content:space-between;align-items:center">
+            <span>Free-Form Underwriting Notes</span>
+            <button type="button" id="btn-expand-notes" class="btn btn-ghost btn-xs">Expand Notes</button>
+          </span>
+          <textarea id="ins-notes" rows="4" placeholder="Free-form notes, hazards, roof/electrical condition, separation details...">${escapeHtml(f.notes || '')}</textarea>
+        </label>
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary btn-sm">Save Asset</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save</button>
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
       `;
+      document.getElementById('btn-expand-notes').onclick = () => openNotesModal(f.id);
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         const payload = {
           name: document.getElementById('ins-name').value,
           subtype: document.getElementById('ins-subtype').value,
-          insured_value: Number(document.getElementById('ins-val').value) || 0,
-          zone_id: document.getElementById('ins-zone-id').value || null,
           color: document.getElementById('ins-color').value,
           notes: document.getElementById('ins-notes').value,
         };
+        if (!isMeasure) {
+          payload.insured_value = Number(document.getElementById('ins-val').value) || 0;
+          payload.zone_id = document.getElementById('ins-zone-id').value || null;
+        }
         if (isBldg) {
           payload.construction_type = document.getElementById('ins-const').value;
           payload.roof_type = document.getElementById('ins-roof').value;
           payload.year_built = document.getElementById('ins-year').value;
-        } else {
+        } else if (isSilo) {
+          payload.construction_type = document.getElementById('ins-const').value;
+          payload.capacity = document.getElementById('ins-capacity').value;
+          payload.silo_height = document.getElementById('ins-silo-height').value;
+          payload.year_built = document.getElementById('ins-year').value;
+        } else if (f.feature_type === 'field') {
           payload.irrigation = document.getElementById('ins-irrig').value;
         }
         const updated = await api(`/api/features/${f.id}`, {
@@ -783,6 +930,19 @@
     state.selectedItem = null;
     document.getElementById('inspector-panel').classList.add('hidden');
     renderLayerLists();
+  }
+
+  let activeNotesFeatureId = null;
+  function openNotesModal(featId) {
+    const f = (state.currentFarm?.features || []).find((x) => x.id === featId);
+    if (!f) return;
+    activeNotesFeatureId = featId;
+    document.getElementById('notes-modal-title').textContent = `Notes — ${f.name}`;
+    document.getElementById('notes-modal-meta').textContent = `${f.subtype || f.feature_type} · ${
+      f.feature_type === 'measure' ? formatLength(f.perimeter_m) : formatArea(f.area_sqm, f.feature_type === 'building' || f.feature_type === 'silo')
+    }`;
+    document.getElementById('notes-modal-text').value = f.notes || '';
+    document.getElementById('notes-modal').classList.remove('hidden');
   }
 
   // --- Farm Loading & Portfolio ---
@@ -878,6 +1038,7 @@
       includeBuildings: document.getElementById('exp-buildings').checked,
       includeFields: document.getElementById('exp-fields').checked,
       includeBoundaries: document.getElementById('exp-boundaries').checked,
+      includeMeasures: document.getElementById('exp-measures').checked,
       selectedZoneIds,
     };
   }
@@ -887,8 +1048,10 @@
     const prevBase = map.hasLayer(baseTileLayer);
     const prevLabels = labelsTileLayer ? map.hasLayer(labelsTileLayer) : false;
     const prevBuildings = state.layerVisibility.buildings;
+    const prevSilos = state.layerVisibility.silos;
     const prevFields = state.layerVisibility.fields;
     const prevBoundaries = state.layerVisibility.boundaries;
+    const prevMeasures = state.layerVisibility.measures;
     const prevZoneVis = new Map();
 
     if (!sel.includeBase) {
@@ -896,8 +1059,10 @@
       if (labelsTileLayer) map.removeLayer(labelsTileLayer);
     }
     state.layerVisibility.buildings = sel.includeBuildings;
+    state.layerVisibility.silos = sel.includeBuildings;
     state.layerVisibility.fields = sel.includeFields;
     state.layerVisibility.boundaries = sel.includeBoundaries;
+    state.layerVisibility.measures = sel.includeMeasures;
     syncFeatureGroupVisibility();
 
     for (const z of state.currentFarm.zones || []) {
@@ -916,8 +1081,10 @@
       if (prevBase && baseTileLayer) baseTileLayer.addTo(map).bringToBack();
       if (prevLabels && labelsTileLayer) labelsTileLayer.addTo(map);
       state.layerVisibility.buildings = prevBuildings;
+      state.layerVisibility.silos = prevSilos;
       state.layerVisibility.fields = prevFields;
       state.layerVisibility.boundaries = prevBoundaries;
+      state.layerVisibility.measures = prevMeasures;
       syncFeatureGroupVisibility();
       for (const z of state.currentFarm.zones || []) {
         const grp = zoneLayerGroups.get(z.id);
@@ -975,9 +1142,10 @@
     }
 
     for (const f of state.currentFarm.features || []) {
-      if (f.feature_type === 'building' && !sel.includeBuildings) continue;
+      if ((f.feature_type === 'building' || f.feature_type === 'silo') && !sel.includeBuildings) continue;
       if (f.feature_type === 'field' && !sel.includeFields) continue;
       if (f.feature_type === 'boundary' && !sel.includeBoundaries) continue;
+      if (f.feature_type === 'measure' && !sel.includeMeasures) continue;
       features.push({
         ...f.geojson,
         properties: {
@@ -989,6 +1157,8 @@
           roof_type: f.roof_type,
           year_built: f.year_built,
           irrigation: f.irrigation,
+          capacity: f.capacity,
+          silo_height: f.silo_height,
           area_sqm: f.area_sqm,
           perimeter_m: f.perimeter_m,
           notes: f.notes,
@@ -1021,8 +1191,14 @@
     const buildings = sel.includeBuildings
       ? (f.features || []).filter((x) => x.feature_type === 'building')
       : [];
+    const silos = sel.includeBuildings
+      ? (f.features || []).filter((x) => x.feature_type === 'silo')
+      : [];
     const fields = sel.includeFields
       ? (f.features || []).filter((x) => x.feature_type === 'field')
+      : [];
+    const measures = sel.includeMeasures
+      ? (f.features || []).filter((x) => x.feature_type === 'measure')
       : [];
 
     const reportEl = document.getElementById('print-report');
@@ -1074,7 +1250,7 @@
         buildings.length
           ? `<h3>Buildings (${buildings.length})</h3>
              <table class="report-table">
-               <thead><tr><th>Name</th><th>Type</th><th>Area</th><th>Insured Value</th><th>Construction / Roof</th><th>Year</th></tr></thead>
+               <thead><tr><th>Name</th><th>Type</th><th>Area</th><th>Insured Value</th><th>Construction / Roof</th><th>Year</th><th>Notes</th></tr></thead>
                <tbody>
                  ${buildings
                    .map(
@@ -1085,6 +1261,53 @@
                        <td>${formatCurrency(b.insured_value)}</td>
                        <td>${escapeHtml([b.construction_type, b.roof_type].filter(Boolean).join(' / ') || '-')}</td>
                        <td>${escapeHtml(b.year_built || '-')}</td>
+                       <td>${escapeHtml(b.notes || '')}</td>
+                     </tr>`
+                   )
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        silos.length
+          ? `<h3>Silos &amp; Grain Bins (${silos.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Type</th><th>Footprint</th><th>Construction</th><th>Capacity</th><th>Height</th><th>Insured Value</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${silos
+                   .map(
+                     (s) => `<tr>
+                       <td>${escapeHtml(s.name)}</td>
+                       <td>${escapeHtml(s.subtype)}</td>
+                       <td>${formatArea(s.area_sqm, true)}</td>
+                       <td>${escapeHtml(s.construction_type || '-')}</td>
+                       <td>${escapeHtml(s.capacity || '-')}</td>
+                       <td>${escapeHtml(s.silo_height || '-')}</td>
+                       <td>${formatCurrency(s.insured_value)}</td>
+                       <td>${escapeHtml(s.notes || '')}</td>
+                     </tr>`
+                   )
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        measures.length
+          ? `<h3>Structure Separation &amp; Distance Measurements (${measures.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Label</th><th>Category</th><th>Measured Distance</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${measures
+                   .map(
+                     (m) => `<tr>
+                       <td>${escapeHtml(m.name)}</td>
+                       <td>${escapeHtml(m.subtype)}</td>
+                       <td>${formatLength(m.perimeter_m)}</td>
+                       <td>${escapeHtml(m.notes || '')}</td>
                      </tr>`
                    )
                    .join('')}
@@ -1237,6 +1460,10 @@
       state.layerVisibility.buildings = e.target.checked;
       syncFeatureGroupVisibility();
     });
+    document.getElementById('toggle-silos').addEventListener('change', (e) => {
+      state.layerVisibility.silos = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
     document.getElementById('toggle-fields').addEventListener('change', (e) => {
       state.layerVisibility.fields = e.target.checked;
       syncFeatureGroupVisibility();
@@ -1244,6 +1471,27 @@
     document.getElementById('toggle-boundaries').addEventListener('change', (e) => {
       state.layerVisibility.boundaries = e.target.checked;
       syncFeatureGroupVisibility();
+    });
+    document.getElementById('toggle-measures').addEventListener('change', (e) => {
+      state.layerVisibility.measures = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
+
+    document.getElementById('btn-save-notes-modal').addEventListener('click', async () => {
+      if (!activeNotesFeatureId) return;
+      const notes = document.getElementById('notes-modal-text').value;
+      const updated = await api(`/api/features/${activeNotesFeatureId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ notes }),
+      });
+      const idx = state.currentFarm.features.findIndex((x) => x.id === activeNotesFeatureId);
+      if (idx >= 0) state.currentFarm.features[idx] = updated;
+      document.getElementById('notes-modal').classList.add('hidden');
+      renderLayerLists();
+      if (state.selectedItem?.kind === 'feature' && state.selectedItem?.id === activeNotesFeatureId) {
+        const insNotes = document.getElementById('ins-notes');
+        if (insNotes) insNotes.value = notes;
+      }
     });
 
     document.getElementById('btn-close-inspector').addEventListener('click', closeInspector);
