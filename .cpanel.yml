@@ -1,0 +1,9 @@
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home/uxyviy46/agrishield.waterman.work/
+    - /bin/cp -f public/index.html $DEPLOYPATH
+    - /bin/cp -f public/app.js $DEPLOYPATH
+    - /bin/cp -f public/styles.css $DEPLOYPATH
+    - /bin/cp -f cpanel-php/api.php $DEPLOYPATH
+    - /bin/cp -f cpanel-php/.htaccess $DEPLOYPATH
