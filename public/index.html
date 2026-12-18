@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgriShield GIS — Farm Underwriting &amp; Parcel Mapping</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <!-- Leaflet Geoman -->
+  <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
+
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/>
+            <path d="M8 13l3 3 5-6"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">AgriShield GIS</div>
+          <div class="brand-sub">Farm Underwriting &amp; Asset Mapping</div>
+        </div>
+      </div>
+
+      <!-- Location / Address / Coordinate Search -->
+      <form id="search-form" class="search-bar">
+        <input
+          type="text"
+          id="search-input"
+          placeholder="Search address, town, or paste lat, lng (e.g. 42.0205, -93.7445)..."
+          autocomplete="off"
+        />
+        <button type="submit" class="btn btn-primary btn-sm">Go</button>
+      </form>
+
+      <!-- Global Controls -->
+      <div class="topbar-actions">
+        <div class="unit-toggle" title="Measurement Display Units">
+          <button type="button" class="unit-btn active" data-unit="both">Both</button>
+          <button type="button" class="unit-btn" data-unit="imperial">Imperial</button>
+          <button type="button" class="unit-btn" data-unit="metric">Metric</button>
+        </div>
+
+        <button type="button" id="btn-export-modal" class="btn btn-secondary btn-sm">
+          Export Map / Report
+        </button>
+        <button type="button" id="btn-settings-modal" class="btn btn-ghost btn-sm" title="Imagery &amp; API Key Settings">
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar: Farm Portfolio & Identification -->
+      <aside class="sidebar left-sidebar">
+        <div class="panel-section">
+          <div class="section-header">
+            <span>Farm Portfolio</span>
+            <button type="button" id="btn-new-farm" class="btn btn-primary btn-xs">+ New Farm</button>
+          </div>
+          <select id="farm-select" class="select-input"></select>
+        </div>
+
+        <div class="panel-section" id="farm-details-section">
+          <div class="section-header">
+            <span>Farm Identification</span>
+            <button type="button" id="btn-delete-farm" class="btn btn-danger-ghost btn-xs">Delete</button>
+          </div>
+          <form id="farm-form" class="form-grid">
+            <label>
+              <span>Farm Name</span>
+              <input type="text" id="farm-name" required />
+            </label>
+            <div class="form-row-2">
+              <label>
+                <span>Farm Type</span>
+                <select id="farm-type">
+                  <option value="Row Crop">Row Crop</option>
+                  <option value="Dairy">Dairy</option>
+                  <option value="Poultry">Poultry</option>
+                  <option value="Livestock / Ranch">Livestock / Ranch</option>
+                  <option value="Orchard / Vineyard">Orchard / Vineyard</option>
+                  <option value="Greenhouse / Nursery">Greenhouse / Nursery</option>
+                  <option value="Timber / Forestry">Timber / Forestry</option>
+                  <option value="Mixed / Other">Mixed / Other</option>
+                </select>
+              </label>
+              <label>
+                <span>Policy / Account #</span>
+                <input type="text" id="farm-policy" placeholder="AG-2026-..." />
+              </label>
+            </div>
+            <label>
+              <span>Insured / Owner Name</span>
+              <input type="text" id="farm-insured" placeholder="Owner or LLC name" />
+            </label>
+            <label>
+              <span>Location / Address</span>
+              <input type="text" id="farm-address" placeholder="County, State / Address" />
+            </label>
+            <label>
+              <span>Underwriting Notes</span>
+              <textarea id="farm-notes" rows="2" placeholder="General farm risk &amp; underwriting notes..."></textarea>
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-sm">Save Farm Info</button>
+              <button type="button" id="btn-save-view" class="btn btn-ghost btn-sm" title="Save current map center &amp; zoom as default view for this farm">Set Default View</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Live Portfolio Summary -->
+        <div class="panel-section stats-section">
+          <div class="section-header"><span>Mapped Summary</span></div>
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-label">Buildings</div>
+              <div class="stat-value" id="stat-buildings">0</div>
+              <div class="stat-sub" id="stat-buildings-val">$0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Fields</div>
+              <div class="stat-value" id="stat-fields">0</div>
+              <div class="stat-sub" id="stat-fields-area">0 ac</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">UW Zones</div>
+              <div class="stat-value" id="stat-zones">0</div>
+              <div class="stat-sub" id="stat-zones-area">0 ac</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Total Insured</div>
+              <div class="stat-value" id="stat-total-insured">$0</div>
+              <div class="stat-sub" id="stat-total-area">0 ac</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Map Viewport -->
+      <main class="map-container">
+        <!-- Drawing Toolbar -->
+        <div class="draw-toolbar">
+          <span class="toolbar-label">Draw:</span>
+          <button type="button" class="draw-btn" data-draw="building" title="Draw Building Polygon">
+            <span class="dot dot-building"></span> Building
+          </button>
+          <button type="button" class="draw-btn" data-draw="field" title="Draw Field / Parcel Polygon">
+            <span class="dot dot-field"></span> Field
+          </button>
+          <button type="button" class="draw-btn" data-draw="zone" title="Draw Underwriting Zone Border">
+            <span class="dot dot-zone"></span> Underwriting Zone
+          </button>
+          <button type="button" class="draw-btn" data-draw="boundary" title="Draw Farm Property Border">
+            <span class="dot dot-boundary"></span> Property Border
+          </button>
+          <div class="toolbar-sep"></div>
+          <button type="button" id="btn-edit-mode" class="draw-btn" title="Edit existing polygon vertices">
+            Edit Shapes
+          </button>
+          <button type="button" id="btn-cancel-draw" class="draw-btn hidden">
+            Cancel
+          </button>
+        </div>
+
+        <!-- Live Drawing Measurement Pill -->
+        <div id="live-measure" class="live-measure hidden"></div>
+
+        <!-- Zoom & Coordinates HUD -->
+        <div class="map-hud">
+          <span id="hud-zoom">Zoom: 16</span>
+          <span id="hud-coords">42.02050, -93.74450</span>
+          <span id="hud-imagery">Esri World Imagery</span>
+        </div>
+
+        <div id="map"></div>
+      </main>
+
+      <!-- Right Sidebar: GIS Layers, Underwriting Zones & Inspector -->
+      <aside class="sidebar right-sidebar">
+        <!-- Base Map & Feature Layers -->
+        <div class="panel-section">
+          <div class="section-header"><span>GIS Map Layers</span></div>
+          <label class="layer-select-label">
+            <span>Satellite / Base Imagery</span>
+            <select id="base-layer-select" class="select-input">
+              <option value="google_sat">Google Satellite (Deepest Zoom)</option>
+              <option value="bing_aerial">Bing Aerial (High-Res Rural)</option>
+              <option value="esri_imagery">Esri World Imagery</option>
+              <option value="esri_clarity">Esri World Imagery Clarity</option>
+              <option value="usgs_naip">USGS Imagery / NAIP (US Only)</option>
+              <option value="osm">OpenStreetMap (Street/Parcel)</option>
+              <option value="mapbox_sat">Mapbox Satellite (API Key)</option>
+              <option value="custom_xyz">Custom XYZ Tile URL</option>
+            </select>
+          </label>
+
+          <label class="layer-select-label" title="Lower this if zooming in shows 'Map data not yet available' so Leaflet scales up the sharpest available tiles up to Zoom 22.">
+            <span>Max Tile Zoom (Overzoom Cap)</span>
+            <select id="native-zoom-select" class="select-input">
+              <option value="auto">Auto (Provider Default)</option>
+              <option value="17">Cap at Zoom 17 (Fixes Rural Esri)</option>
+              <option value="18">Cap at Zoom 18</option>
+              <option value="19">Cap at Zoom 19</option>
+              <option value="20">Cap at Zoom 20</option>
+            </select>
+          </label>
+
+          <div class="layer-toggles">
+            <label class="check-row">
+              <input type="checkbox" id="toggle-labels" checked />
+              <span>Hybrid Roads &amp; Place Labels</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-buildings" checked />
+              <span class="swatch-inline" style="background:#3b82f6"></span>
+              <span>Buildings Layer</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-fields" checked />
+              <span class="swatch-inline" style="background:#22c55e"></span>
+              <span>Fields &amp; Crops Layer</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-boundaries" checked />
+              <span class="swatch-inline" style="background:#a855f7"></span>
+              <span>Property Borders Layer</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Underwriting Zones (Each Zone is an Identifiable Layer) -->
+        <div class="panel-section">
+          <div class="section-header">
+            <span>Underwriting Zone Layers</span>
+            <button type="button" id="btn-draw-zone-quick" class="btn btn-ghost btn-xs">+ Zone</button>
+          </div>
+          <div id="zones-layer-list" class="layer-list"></div>
+        </div>
+
+        <!-- Mapped Buildings & Fields List -->
+        <div class="panel-section">
+          <div class="section-header"><span>Mapped Assets</span></div>
+          <div id="features-list" class="layer-list"></div>
+        </div>
+
+        <!-- Inspector Panel (shown when selecting a feature or zone) -->
+        <div class="panel-section inspector-section hidden" id="inspector-panel">
+          <div class="section-header">
+            <span id="inspector-title">Inspector</span>
+            <button type="button" id="btn-close-inspector" class="btn btn-ghost btn-xs">Close</button>
+          </div>
+          <div id="inspector-measurements" class="measure-box"></div>
+          <form id="inspector-form" class="form-grid"></form>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Export Modal with Layer Selection -->
+  <div id="export-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Export Map &amp; Underwriting Report</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="export-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-text">Select which GIS layers to include in your export:</p>
+        <div class="export-layer-box">
+          <label class="check-row">
+            <input type="checkbox" id="exp-base" checked />
+            <span>Satellite Base Map &amp; Labels</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="exp-buildings" checked />
+            <span>Buildings Layer</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="exp-fields" checked />
+            <span>Fields &amp; Crops Layer</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="exp-boundaries" checked />
+            <span>Property Borders Layer</span>
+          </label>
+          <div class="export-zones-header">Underwriting Zone Layers:</div>
+          <div id="export-zones-checklist" class="export-zones-checklist"></div>
+        </div>
+
+        <div class="export-actions-grid">
+          <button type="button" id="btn-do-print-report" class="btn btn-primary">
+            Printable Underwriting Report (PDF)
+          </button>
+          <button type="button" id="btn-do-png" class="btn btn-secondary">
+            Download PNG Map Image
+          </button>
+          <button type="button" id="btn-do-geojson" class="btn btn-secondary">
+            Download GeoJSON (Selected Layers)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Imagery &amp; API Key Settings</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="settings-modal">✕</button>
+      </div>
+      <form id="settings-form" class="modal-body form-grid">
+        <p class="muted-text">
+          Esri World Imagery &amp; USGS NAIP work out-of-the-box with no key. Optionally add your own keys for Mapbox, Google, or a custom XYZ tile server.
+        </p>
+        <label>
+          <span>Mapbox Access Token (optional)</span>
+          <input type="text" id="set-mapbox" placeholder="pk.eyJ1..." />
+        </label>
+        <label>
+          <span>Google Maps Tile / API Key (optional)</span>
+          <input type="text" id="set-google" placeholder="AIza..." />
+        </label>
+        <label>
+          <span>Custom XYZ Tile URL (optional)</span>
+          <input type="text" id="set-custom-xyz" placeholder="https://tiles.example.com/{z}/{x}/{y}.png" />
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- New Farm Modal -->
+  <div id="new-farm-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create New Farm</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="new-farm-modal">✕</button>
+      </div>
+      <form id="new-farm-form" class="modal-body form-grid">
+        <label>
+          <span>Farm Name</span>
+          <input type="text" id="nf-name" required placeholder="e.g. Oakridge Dairy &amp; Cropland" />
+        </label>
+        <div class="form-row-2">
+          <label>
+            <span>Farm Type</span>
+            <select id="nf-type">
+              <option value="Row Crop">Row Crop</option>
+              <option value="Dairy">Dairy</option>
+              <option value="Poultry">Poultry</option>
+              <option value="Livestock / Ranch">Livestock / Ranch</option>
+              <option value="Orchard / Vineyard">Orchard / Vineyard</option>
+              <option value="Greenhouse / Nursery">Greenhouse / Nursery</option>
+              <option value="Timber / Forestry">Timber / Forestry</option>
+              <option value="Mixed / Other">Mixed / Other</option>
+            </select>
+          </label>
+          <label>
+            <span>Policy / Account #</span>
+            <input type="text" id="nf-policy" placeholder="AG-2026-..." />
+          </label>
+        </div>
+        <label>
+          <span>Insured / Owner Name</span>
+          <input type="text" id="nf-insured" placeholder="Owner or LLC" />
+        </label>
+        <label>
+          <span>Address / Location</span>
+          <input type="text" id="nf-address" placeholder="Address or County, State" />
+        </label>
+        <p class="muted-text">Tip: You can start at the current map view or search for the farm's address right after creating it.</p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Create Farm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Printable Report Overlay (hidden unless printing/previewing) -->
+  <div id="print-report" class="print-report hidden"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js" crossorigin=""></script>
+  <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
+  <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1320 @@
+(() => {
+  'use strict';
+
+  // --- State ---
+  const state = {
+    farms: [],
+    currentFarm: null,
+    settings: {
+      units: 'both',
+      base_layer: 'google_sat',
+      native_zoom_cap: 'auto',
+      mapbox_token: '',
+      google_key: '',
+      custom_xyz_url: '',
+    },
+    activeDrawMode: null,
+    editMode: false,
+    selectedItem: null, // { kind: 'zone' | 'feature', id }
+    layerVisibility: {
+      labels: true,
+      buildings: true,
+      fields: true,
+      boundaries: true,
+    },
+  };
+
+  // --- Map & LayerGroups ---
+  let map;
+  let baseTileLayer = null;
+  let labelsTileLayer = null;
+
+  const zoneLayerGroups = new Map(); // zoneId -> L.LayerGroup
+  const buildingsGroup = L.layerGroup();
+  const fieldsGroup = L.layerGroup();
+  const boundariesGroup = L.layerGroup();
+  const layerIndex = new Map(); // "zone:<id>" | "feature:<id>" -> L.Layer
+
+  // --- Helpers: Units & Formatting ---
+  function formatArea(sqm, forceSmallUnits = false) {
+    const m2 = Number(sqm) || 0;
+    const acres = m2 / 4046.8564224;
+    const sqft = m2 * 10.763910417;
+    const ha = m2 / 10000;
+
+    const imp =
+      !forceSmallUnits && acres >= 0.25
+        ? `${acres.toFixed(2)} ac`
+        : `${Math.round(sqft).toLocaleString()} sq ft`;
+    const met =
+      !forceSmallUnits && ha >= 0.5
+        ? `${ha.toFixed(2)} ha`
+        : `${Math.round(m2).toLocaleString()} m²`;
+
+    if (state.settings.units === 'imperial') return imp;
+    if (state.settings.units === 'metric') return met;
+    return `${imp} (${met})`;
+  }
+
+  function formatLength(meters) {
+    const m = Number(meters) || 0;
+    const ft = m * 3.280839895;
+    const imp = `${Math.round(ft).toLocaleString()} ft`;
+    const met = `${Math.round(m).toLocaleString()} m`;
+    if (state.settings.units === 'imperial') return imp;
+    if (state.settings.units === 'metric') return met;
+    return `${imp} (${met})`;
+  }
+
+  function formatCurrency(val) {
+    const n = Number(val) || 0;
+    return '$' + Math.round(n).toLocaleString();
+  }
+
+  function computeGeoMetrics(geojsonFeature) {
+    try {
+      const area_sqm = turf.area(geojsonFeature);
+      const line = turf.polygonToLine(geojsonFeature);
+      const perimeter_m = turf.length(line, { units: 'kilometers' }) * 1000;
+      return { area_sqm, perimeter_m };
+    } catch {
+      return { area_sqm: 0, perimeter_m: 0 };
+    }
+  }
+
+  // --- API Client ---
+  async function api(url, options = {}) {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || 'Request failed');
+    }
+    return res.json();
+  }
+
+  // --- Map Initialization & Base Imagery ---
+  function initMap() {
+    map = L.map('map', {
+      center: [42.0205, -93.7445],
+      zoom: 16,
+      maxZoom: 22,
+      zoomControl: true,
+      preferCanvas: false,
+    });
+
+    buildingsGroup.addTo(map);
+    fieldsGroup.addTo(map);
+    boundariesGroup.addTo(map);
+
+    map.on('mousemove', (e) => {
+      document.getElementById('hud-coords').textContent =
+        `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+    });
+
+    map.on('zoomend', () => {
+      document.getElementById('hud-zoom').textContent = `Zoom: ${map.getZoom()}`;
+    });
+
+    // Geoman Draw Events
+    map.on('pm:create', handleShapeCreated);
+    map.on('pm:drawstart', ({ workingLayer }) => {
+      const liveEl = document.getElementById('live-measure');
+      liveEl.classList.remove('hidden');
+      liveEl.textContent = 'Click points on map to draw polygon...';
+      workingLayer.on('pm:vertexadded', () => updateLiveMeasure(workingLayer));
+      workingLayer.on('pm:snapdrag', () => updateLiveMeasure(workingLayer));
+    });
+    map.on('pm:drawend', () => {
+      document.getElementById('live-measure').classList.add('hidden');
+      clearDrawButtons();
+    });
+
+    setBaseLayer(state.settings.base_layer);
+    setLabelsLayer(state.layerVisibility.labels);
+  }
+
+  function updateLiveMeasure(workingLayer) {
+    const latlngs = workingLayer.getLatLngs();
+    if (!latlngs || latlngs.length < 3) return;
+    const ring = latlngs.map((ll) => [ll.lng, ll.lat]);
+    ring.push(ring[0]);
+    const poly = turf.polygon([ring]);
+    const { area_sqm, perimeter_m } = computeGeoMetrics(poly);
+    const liveEl = document.getElementById('live-measure');
+    const isBldg = state.activeDrawMode === 'building';
+    liveEl.textContent = `Area: ${formatArea(area_sqm, isBldg)} | Perimeter: ${formatLength(perimeter_m)}`;
+  }
+
+  function setBaseLayer(key) {
+    if (baseTileLayer) {
+      map.removeLayer(baseTileLayer);
+    }
+    const labelMap = {
+      google_sat: 'Google Satellite',
+      bing_aerial: 'Bing Aerial',
+      esri_imagery: 'Esri World Imagery',
+      esri_clarity: 'Esri World Clarity',
+      usgs_naip: 'USGS Imagery / NAIP',
+      osm: 'OpenStreetMap',
+      mapbox_sat: 'Mapbox Satellite',
+      custom_xyz: 'Custom XYZ Imagery',
+    };
+
+    let url = 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}';
+    let maxNativeZoom = 20;
+    let attribution = '© Google';
+    let isBing = false;
+
+    if (key === 'esri_imagery') {
+      url =
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      maxNativeZoom = 19;
+      attribution = 'Tiles © Esri';
+    } else if (key === 'esri_clarity') {
+      url =
+        'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      maxNativeZoom = 19;
+      attribution = 'Tiles © Esri';
+    } else if (key === 'bing_aerial') {
+      isBing = true;
+      maxNativeZoom = 19;
+      attribution = '© Microsoft Bing';
+    } else if (key === 'usgs_naip') {
+      url =
+        'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
+      maxNativeZoom = 18;
+      attribution = 'Imagery © USGS';
+    } else if (key === 'osm') {
+      url = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+      maxNativeZoom = 19;
+      attribution = '© OpenStreetMap';
+    } else if (key === 'mapbox_sat') {
+      const token = state.settings.mapbox_token;
+      if (!token) {
+        alert('Please add your Mapbox Access Token in Settings first.');
+        document.getElementById('base-layer-select').value = 'google_sat';
+        return setBaseLayer('google_sat');
+      }
+      url = `https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}@2x.jpg90?access_token=${token}`;
+      maxNativeZoom = 20;
+      attribution = '© Mapbox';
+    } else if (key === 'google_sat') {
+      url = 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}';
+      maxNativeZoom = 20;
+      attribution = '© Google';
+    } else if (key === 'custom_xyz') {
+      if (!state.settings.custom_xyz_url) {
+        alert('Please enter a Custom XYZ Tile URL in Settings first.');
+        document.getElementById('base-layer-select').value = 'google_sat';
+        return setBaseLayer('google_sat');
+      }
+      url = state.settings.custom_xyz_url;
+      maxNativeZoom = 20;
+    }
+
+    const cap = state.settings.native_zoom_cap;
+    if (cap && cap !== 'auto') {
+      maxNativeZoom = Math.min(maxNativeZoom, parseInt(cap, 10));
+    }
+
+    if (isBing) {
+      const BingTileLayer = L.TileLayer.extend({
+        getTileUrl: function (coords) {
+          let quad = '';
+          for (let i = coords.z; i > 0; i--) {
+            let digit = 0;
+            const mask = 1 << (i - 1);
+            if ((coords.x & mask) !== 0) digit += 1;
+            if ((coords.y & mask) !== 0) digit += 2;
+            quad += digit;
+          }
+          const sub = (coords.x + coords.y) % 4;
+          return `https://ecn.t${sub}.tiles.virtualearth.net/tiles/a${quad}.jpeg?g=14212`;
+        },
+      });
+      baseTileLayer = new BingTileLayer('', {
+        maxNativeZoom,
+        maxZoom: 22,
+        attribution,
+        crossOrigin: 'anonymous',
+      });
+    } else {
+      baseTileLayer = L.tileLayer(url, {
+        maxNativeZoom,
+        maxZoom: 22,
+        attribution,
+        crossOrigin: 'anonymous',
+      });
+    }
+
+    baseTileLayer.addTo(map);
+    baseTileLayer.bringToBack();
+    document.getElementById('hud-imagery').textContent = `${labelMap[key] || key} (Cap: z${maxNativeZoom})`;
+    state.settings.base_layer = key;
+  }
+
+  function setLabelsLayer(enabled) {
+    state.layerVisibility.labels = enabled;
+    if (labelsTileLayer) {
+      map.removeLayer(labelsTileLayer);
+      labelsTileLayer = null;
+    }
+    if (enabled) {
+      labelsTileLayer = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        {
+          maxNativeZoom: 19,
+          maxZoom: 22,
+          pane: 'overlayPane',
+          crossOrigin: 'anonymous',
+        }
+      );
+      labelsTileLayer.addTo(map);
+    }
+  }
+
+  // --- Drawing & Shape Persistence ---
+  function startDraw(mode) {
+    if (!state.currentFarm) return;
+    if (state.editMode) toggleEditMode(false);
+    map.pm.disableDraw();
+    state.activeDrawMode = mode;
+
+    document.querySelectorAll('.draw-btn[data-draw]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.draw === mode);
+    });
+    document.getElementById('btn-cancel-draw').classList.remove('hidden');
+
+    const colorMap = {
+      building: '#3b82f6',
+      field: '#22c55e',
+      zone: '#f59e0b',
+      boundary: '#a855f7',
+    };
+
+    map.pm.enableDraw('Polygon', {
+      snappable: true,
+      snapDistance: 15,
+      templineStyle: { color: colorMap[mode], weight: 2 },
+      hintlineStyle: { color: colorMap[mode], dashArray: [5, 5] },
+      pathOptions: {
+        color: colorMap[mode],
+        fillColor: colorMap[mode],
+        fillOpacity: mode === 'boundary' ? 0.05 : 0.28,
+        weight: mode === 'zone' || mode === 'boundary' ? 3 : 2,
+      },
+    });
+  }
+
+  function clearDrawButtons() {
+    state.activeDrawMode = null;
+    document.querySelectorAll('.draw-btn[data-draw]').forEach((b) => b.classList.remove('active'));
+    document.getElementById('btn-cancel-draw').classList.add('hidden');
+  }
+
+  async function handleShapeCreated(e) {
+    const mode = state.activeDrawMode;
+    const layer = e.layer;
+    const geojson = layer.toGeoJSON();
+    map.removeLayer(layer); // We will re-render from DB record
+
+    const { area_sqm, perimeter_m } = computeGeoMetrics(geojson);
+    const farmId = state.currentFarm.id;
+
+    if (mode === 'zone') {
+      const idx = (state.currentFarm.zones?.length || 0) + 1;
+      const palette = ['#f59e0b', '#10b981', '#ef4444', '#06b6d4', '#ec4899', '#8b5cf6'];
+      const color = palette[(idx - 1) % palette.length];
+      const created = await api(`/api/farms/${farmId}/zones`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: `Underwriting Zone ${idx}`,
+          zone_type: 'Primary Coverage',
+          risk_tier: 'Low',
+          color,
+          fill_opacity: 0.22,
+          visible: true,
+          geojson,
+          area_sqm,
+          perimeter_m,
+        }),
+      });
+      state.currentFarm.zones.push(created);
+      renderFarmLayers();
+      openInspector('zone', created.id);
+    } else {
+      const defaults = {
+        building: { name: 'New Building', subtype: 'Barn', color: '#3b82f6' },
+        field: { name: 'New Field', subtype: 'Corn', color: '#22c55e' },
+        boundary: { name: 'Farm Property Border', subtype: 'Perimeter', color: '#a855f7' },
+      };
+      const d = defaults[mode] || defaults.building;
+      const created = await api(`/api/farms/${farmId}/features`, {
+        method: 'POST',
+        body: JSON.stringify({
+          feature_type: mode,
+          name: d.name,
+          subtype: d.subtype,
+          color: d.color,
+          geojson,
+          area_sqm,
+          perimeter_m,
+        }),
+      });
+      state.currentFarm.features.push(created);
+      renderFarmLayers();
+      openInspector('feature', created.id);
+    }
+  }
+
+  function toggleEditMode(force) {
+    state.editMode = typeof force === 'boolean' ? force : !state.editMode;
+    document.getElementById('btn-edit-mode').classList.toggle('active', state.editMode);
+
+    layerIndex.forEach((layer, key) => {
+      if (!layer.pm) return;
+      if (state.editMode) {
+        layer.pm.enable({ allowSelfIntersection: false });
+      } else {
+        layer.pm.disable();
+      }
+    });
+  }
+
+  async function handleLayerEdited(kind, id, layer) {
+    const geojson = layer.toGeoJSON();
+    const { area_sqm, perimeter_m } = computeGeoMetrics(geojson);
+    if (kind === 'zone') {
+      const updated = await api(`/api/zones/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ geojson, area_sqm, perimeter_m }),
+      });
+      const idx = state.currentFarm.zones.findIndex((z) => z.id === id);
+      if (idx >= 0) state.currentFarm.zones[idx] = updated;
+    } else {
+      const updated = await api(`/api/features/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ geojson, area_sqm, perimeter_m }),
+      });
+      const idx = state.currentFarm.features.findIndex((f) => f.id === id);
+      if (idx >= 0) state.currentFarm.features[idx] = updated;
+    }
+    updateSummaryStats();
+    renderLayerLists();
+    if (state.selectedItem && state.selectedItem.id === id) {
+      openInspector(kind, id);
+    }
+  }
+
+  // --- Rendering Layers & Sidebars ---
+  function clearAllFarmLayers() {
+    zoneLayerGroups.forEach((grp) => map.removeLayer(grp));
+    zoneLayerGroups.clear();
+    buildingsGroup.clearLayers();
+    fieldsGroup.clearLayers();
+    boundariesGroup.clearLayers();
+    layerIndex.clear();
+  }
+
+  function renderFarmLayers() {
+    clearAllFarmLayers();
+    if (!state.currentFarm) return;
+
+    // 1. Render Underwriting Zones (each zone is its own identifiable layer group)
+    for (const z of state.currentFarm.zones || []) {
+      const grp = L.layerGroup();
+      const layer = L.geoJSON(z.geojson, {
+        style: {
+          color: z.color,
+          weight: 3,
+          dashArray: '6, 4',
+          fillColor: z.color,
+          fillOpacity: z.fill_opacity ?? 0.22,
+        },
+      }).getLayers()[0];
+
+      if (layer) {
+        layer.bindTooltip(
+          `<strong>${z.name}</strong><br/>${z.zone_type} (${z.risk_tier} Risk)<br/>${formatArea(z.area_sqm)}`,
+          { sticky: true }
+        );
+        layer.on('click', () => openInspector('zone', z.id));
+        layer.on('pm:edit', () => handleLayerEdited('zone', z.id, layer));
+        grp.addLayer(layer);
+        layerIndex.set(`zone:${z.id}`, layer);
+      }
+
+      zoneLayerGroups.set(z.id, grp);
+      if (z.visible) grp.addTo(map);
+    }
+
+    // 2. Render Features (Buildings, Fields, Borders)
+    for (const f of state.currentFarm.features || []) {
+      const isBoundary = f.feature_type === 'boundary';
+      const layer = L.geoJSON(f.geojson, {
+        style: {
+          color: f.color,
+          weight: isBoundary ? 3 : 2,
+          fillColor: f.color,
+          fillOpacity: isBoundary ? 0.04 : f.feature_type === 'building' ? 0.42 : 0.25,
+        },
+      }).getLayers()[0];
+
+      if (!layer) continue;
+
+      const isBldg = f.feature_type === 'building';
+      const valLine = f.insured_value ? `<br/>Insured: ${formatCurrency(f.insured_value)}` : '';
+      layer.bindTooltip(
+        `<strong>${f.name}</strong> (${f.subtype || f.feature_type})<br/>${formatArea(f.area_sqm, isBldg)}${valLine}`,
+        { sticky: true }
+      );
+      layer.on('click', () => openInspector('feature', f.id));
+      layer.on('pm:edit', () => handleLayerEdited('feature', f.id, layer));
+
+      if (f.feature_type === 'building') buildingsGroup.addLayer(layer);
+      else if (f.feature_type === 'field') fieldsGroup.addLayer(layer);
+      else boundariesGroup.addLayer(layer);
+
+      layerIndex.set(`feature:${f.id}`, layer);
+    }
+
+    syncFeatureGroupVisibility();
+    renderLayerLists();
+    updateSummaryStats();
+  }
+
+  function syncFeatureGroupVisibility() {
+    if (state.layerVisibility.buildings) buildingsGroup.addTo(map);
+    else map.removeLayer(buildingsGroup);
+
+    if (state.layerVisibility.fields) fieldsGroup.addTo(map);
+    else map.removeLayer(fieldsGroup);
+
+    if (state.layerVisibility.boundaries) boundariesGroup.addTo(map);
+    else map.removeLayer(boundariesGroup);
+  }
+
+  function renderLayerLists() {
+    const zonesList = document.getElementById('zones-layer-list');
+    const featuresList = document.getElementById('features-list');
+    zonesList.innerHTML = '';
+    featuresList.innerHTML = '';
+
+    const zones = state.currentFarm?.zones || [];
+    if (zones.length === 0) {
+      zonesList.innerHTML = '<div class="muted-text">No underwriting zones drawn yet.</div>';
+    } else {
+      for (const z of zones) {
+        const item = document.createElement('div');
+        item.className =
+          'layer-item' +
+          (state.selectedItem?.kind === 'zone' && state.selectedItem?.id === z.id ? ' selected' : '');
+        item.innerHTML = `
+          <div class="layer-item-left">
+            <input type="checkbox" ${z.visible ? 'checked' : ''} title="Toggle Zone Layer" />
+            <span class="swatch-inline" style="background:${z.color}"></span>
+            <div style="min-width:0">
+              <div class="layer-item-title">${escapeHtml(z.name)}</div>
+              <div class="layer-item-sub">${formatArea(z.area_sqm)}</div>
+            </div>
+          </div>
+          <div class="layer-item-actions">
+            <span class="risk-badge risk-${z.risk_tier}">${z.risk_tier}</span>
+          </div>
+        `;
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        checkbox.addEventListener('click', (ev) => ev.stopPropagation());
+        checkbox.addEventListener('change', async () => {
+          z.visible = checkbox.checked;
+          const grp = zoneLayerGroups.get(z.id);
+          if (grp) {
+            if (z.visible) grp.addTo(map);
+            else map.removeLayer(grp);
+          }
+          await api(`/api/zones/${z.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ visible: z.visible }),
+          });
+        });
+        item.addEventListener('click', () => {
+          zoomToLayer('zone', z.id);
+          openInspector('zone', z.id);
+        });
+        zonesList.appendChild(item);
+      }
+    }
+
+    const features = state.currentFarm?.features || [];
+    if (features.length === 0) {
+      featuresList.innerHTML = '<div class="muted-text">No buildings or fields drawn yet.</div>';
+    } else {
+      for (const f of features) {
+        const item = document.createElement('div');
+        item.className =
+          'layer-item' +
+          (state.selectedItem?.kind === 'feature' && state.selectedItem?.id === f.id ? ' selected' : '');
+        const isBldg = f.feature_type === 'building';
+        item.innerHTML = `
+          <div class="layer-item-left">
+            <span class="swatch-inline" style="background:${f.color}"></span>
+            <div style="min-width:0">
+              <div class="layer-item-title">${escapeHtml(f.name)}</div>
+              <div class="layer-item-sub">${f.subtype || f.feature_type} · ${formatArea(f.area_sqm, isBldg)}</div>
+            </div>
+          </div>
+          <div class="layer-item-actions">
+            <span class="layer-item-sub">${f.insured_value ? formatCurrency(f.insured_value) : ''}</span>
+          </div>
+        `;
+        item.addEventListener('click', () => {
+          zoomToLayer('feature', f.id);
+          openInspector('feature', f.id);
+        });
+        featuresList.appendChild(item);
+      }
+    }
+  }
+
+  function zoomToLayer(kind, id) {
+    const layer = layerIndex.get(`${kind}:${id}`);
+    if (layer && layer.getBounds) {
+      map.fitBounds(layer.getBounds(), { padding: [50, 50], maxZoom: 19 });
+    }
+  }
+
+  function updateSummaryStats() {
+    if (!state.currentFarm) return;
+    const features = state.currentFarm.features || [];
+    const zones = state.currentFarm.zones || [];
+
+    const buildings = features.filter((f) => f.feature_type === 'building');
+    const fields = features.filter((f) => f.feature_type === 'field');
+
+    const bldgVal = buildings.reduce((s, b) => s + (Number(b.insured_value) || 0), 0);
+    const fieldArea = fields.reduce((s, f) => s + (Number(f.area_sqm) || 0), 0);
+    const zoneArea = zones.reduce((s, z) => s + (Number(z.area_sqm) || 0), 0);
+    const totalVal = features.reduce((s, f) => s + (Number(f.insured_value) || 0), 0);
+
+    document.getElementById('stat-buildings').textContent = buildings.length;
+    document.getElementById('stat-buildings-val').textContent = formatCurrency(bldgVal);
+    document.getElementById('stat-fields').textContent = fields.length;
+    document.getElementById('stat-fields-area').textContent = formatArea(fieldArea);
+    document.getElementById('stat-zones').textContent = zones.length;
+    document.getElementById('stat-zones-area').textContent = formatArea(zoneArea);
+    document.getElementById('stat-total-insured').textContent = formatCurrency(totalVal);
+    document.getElementById('stat-total-area').textContent = formatArea(fieldArea);
+  }
+
+  // --- Inspector ---
+  function openInspector(kind, id) {
+    state.selectedItem = { kind, id };
+    renderLayerLists();
+
+    const panel = document.getElementById('inspector-panel');
+    const form = document.getElementById('inspector-form');
+    const meas = document.getElementById('inspector-measurements');
+    panel.classList.remove('hidden');
+
+    if (kind === 'zone') {
+      const z = state.currentFarm.zones.find((x) => x.id === id);
+      if (!z) return;
+      document.getElementById('inspector-title').textContent = 'Underwriting Zone';
+      meas.innerHTML = `Area: ${formatArea(z.area_sqm)}<br/>Perimeter: ${formatLength(z.perimeter_m)}`;
+      form.innerHTML = `
+        <label><span>Zone Name</span><input type="text" id="ins-name" value="${escapeAttr(z.name)}" required /></label>
+        <div class="form-row-2">
+          <label><span>Zone Type</span>
+            <select id="ins-zone-type">
+              ${['Primary Coverage', 'High Risk / Flood', 'Wildfire Buffer', 'Exclusion / Uninsured', 'Chemical / Drift Buffer', 'Custom']
+                .map((t) => `<option value="${t}" ${z.zone_type === t ? 'selected' : ''}>${t}</option>`)
+                .join('')}
+            </select>
+          </label>
+          <label><span>Risk Tier</span>
+            <select id="ins-risk">
+              ${['Low', 'Moderate', 'High', 'Critical']
+                .map((r) => `<option value="${r}" ${z.risk_tier === r ? 'selected' : ''}>${r}</option>`)
+                .join('')}
+            </select>
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label><span>Coverage Limit ($)</span><input type="number" id="ins-limit" value="${z.coverage_limit || 0}" /></label>
+          <label><span>Deductible ($)</span><input type="number" id="ins-deductible" value="${z.deductible || 0}" /></label>
+        </div>
+        <label><span>Layer Color</span><input type="color" id="ins-color" value="${z.color}" style="height:32px;padding:2px" /></label>
+        <label><span>Underwriting Notes</span><textarea id="ins-notes" rows="2">${escapeHtml(z.notes || '')}</textarea></label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save Zone</button>
+          <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
+        </div>
+      `;
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const updated = await api(`/api/zones/${z.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: document.getElementById('ins-name').value,
+            zone_type: document.getElementById('ins-zone-type').value,
+            risk_tier: document.getElementById('ins-risk').value,
+            coverage_limit: Number(document.getElementById('ins-limit').value) || 0,
+            deductible: Number(document.getElementById('ins-deductible').value) || 0,
+            color: document.getElementById('ins-color').value,
+            notes: document.getElementById('ins-notes').value,
+          }),
+        });
+        const idx = state.currentFarm.zones.findIndex((x) => x.id === z.id);
+        state.currentFarm.zones[idx] = updated;
+        renderFarmLayers();
+      };
+      document.getElementById('btn-del-item').onclick = async () => {
+        if (!confirm(`Delete zone "${z.name}"?`)) return;
+        await api(`/api/zones/${z.id}`, { method: 'DELETE' });
+        state.currentFarm.zones = state.currentFarm.zones.filter((x) => x.id !== z.id);
+        closeInspector();
+        renderFarmLayers();
+      };
+    } else {
+      const f = state.currentFarm.features.find((x) => x.id === id);
+      if (!f) return;
+      const isBldg = f.feature_type === 'building';
+      document.getElementById('inspector-title').textContent = isBldg
+        ? 'Building Asset'
+        : f.feature_type === 'field'
+        ? 'Field / Parcel'
+        : 'Property Border';
+      meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}`;
+
+      const subtypeOptions = isBldg
+        ? ['Barn', 'Machine Shed', 'Silo / Grain Bin', 'Farmhouse', 'Milking Parlor', 'Poultry House', 'Greenhouse', 'Storage / Warehouse', 'Other']
+        : f.feature_type === 'field'
+        ? ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other']
+        : ['Perimeter', 'Easement', 'Fence Line'];
+
+      const zoneOptions = (state.currentFarm.zones || [])
+        .map((z) => `<option value="${z.id}" ${f.zone_id === z.id ? 'selected' : ''}>${escapeHtml(z.name)}</option>`)
+        .join('');
+
+      form.innerHTML = `
+        <label><span>Name</span><input type="text" id="ins-name" value="${escapeAttr(f.name)}" required /></label>
+        <div class="form-row-2">
+          <label><span>Category / Type</span>
+            <select id="ins-subtype">
+              ${subtypeOptions.map((o) => `<option value="${o}" ${f.subtype === o ? 'selected' : ''}>${o}</option>`).join('')}
+            </select>
+          </label>
+          <label><span>Insured Value ($)</span><input type="number" id="ins-val" value="${f.insured_value || 0}" /></label>
+        </div>
+        <label><span>Assigned Underwriting Zone</span>
+          <select id="ins-zone-id">
+            <option value="">-- Unassigned --</option>
+            ${zoneOptions}
+          </select>
+        </label>
+        ${
+          isBldg
+            ? `
+          <div class="form-row-2">
+            <label><span>Construction</span><input type="text" id="ins-const" value="${escapeAttr(f.construction_type || '')}" placeholder="Steel, Wood, Masonry" /></label>
+            <label><span>Roof Type</span><input type="text" id="ins-roof" value="${escapeAttr(f.roof_type || '')}" placeholder="Metal, Shingle" /></label>
+          </div>
+          <label><span>Year Built</span><input type="text" id="ins-year" value="${escapeAttr(f.year_built || '')}" placeholder="e.g. 2016" /></label>
+        `
+            : `
+          <label><span>Irrigation / Drainage</span><input type="text" id="ins-irrig" value="${escapeAttr(f.irrigation || '')}" placeholder="Center Pivot, Dryland, Tile" /></label>
+        `
+        }
+        <label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>
+        <label><span>Notes</span><textarea id="ins-notes" rows="2">${escapeHtml(f.notes || '')}</textarea></label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save Asset</button>
+          <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
+        </div>
+      `;
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const payload = {
+          name: document.getElementById('ins-name').value,
+          subtype: document.getElementById('ins-subtype').value,
+          insured_value: Number(document.getElementById('ins-val').value) || 0,
+          zone_id: document.getElementById('ins-zone-id').value || null,
+          color: document.getElementById('ins-color').value,
+          notes: document.getElementById('ins-notes').value,
+        };
+        if (isBldg) {
+          payload.construction_type = document.getElementById('ins-const').value;
+          payload.roof_type = document.getElementById('ins-roof').value;
+          payload.year_built = document.getElementById('ins-year').value;
+        } else {
+          payload.irrigation = document.getElementById('ins-irrig').value;
+        }
+        const updated = await api(`/api/features/${f.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        const idx = state.currentFarm.features.findIndex((x) => x.id === f.id);
+        state.currentFarm.features[idx] = updated;
+        renderFarmLayers();
+      };
+      document.getElementById('btn-del-item').onclick = async () => {
+        if (!confirm(`Delete "${f.name}"?`)) return;
+        await api(`/api/features/${f.id}`, { method: 'DELETE' });
+        state.currentFarm.features = state.currentFarm.features.filter((x) => x.id !== f.id);
+        closeInspector();
+        renderFarmLayers();
+      };
+    }
+  }
+
+  function closeInspector() {
+    state.selectedItem = null;
+    document.getElementById('inspector-panel').classList.add('hidden');
+    renderLayerLists();
+  }
+
+  // --- Farm Loading & Portfolio ---
+  async function loadFarms(selectId = null) {
+    state.farms = await api('/api/farms');
+    const sel = document.getElementById('farm-select');
+    sel.innerHTML = '';
+    for (const f of state.farms) {
+      const opt = document.createElement('option');
+      opt.value = f.id;
+      opt.textContent = `${f.name} (${f.farm_type})`;
+      sel.appendChild(opt);
+    }
+    const targetId = selectId || (state.farms[0] && state.farms[0].id);
+    if (targetId) {
+      sel.value = targetId;
+      await loadFarm(targetId);
+    }
+  }
+
+  async function loadFarm(farmId) {
+    closeInspector();
+    state.currentFarm = await api(`/api/farms/${farmId}`);
+    const f = state.currentFarm;
+    document.getElementById('farm-name').value = f.name || '';
+    document.getElementById('farm-type').value = f.farm_type || 'Row Crop';
+    document.getElementById('farm-policy').value = f.policy_number || '';
+    document.getElementById('farm-insured').value = f.insured_name || '';
+    document.getElementById('farm-address').value = f.address || '';
+    document.getElementById('farm-notes').value = f.notes || '';
+
+    map.setView([f.center_lat || 42.0205, f.center_lng || -93.7445], f.zoom || 16);
+    renderFarmLayers();
+  }
+
+  // --- Geocoding / Search ---
+  async function handleSearch(query) {
+    const q = query.trim();
+    if (!q) return;
+
+    // Check direct "lat, lng"
+    const coordMatch = q.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (coordMatch) {
+      const lat = parseFloat(coordMatch[1]);
+      const lng = parseFloat(coordMatch[2]);
+      map.setView([lat, lng], 17);
+      return;
+    }
+
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`
+      );
+      const data = await res.json();
+      if (data && data.length > 0) {
+        map.setView([parseFloat(data[0].lat), parseFloat(data[0].lon)], 16);
+      } else {
+        alert('Location not found. Try a more specific address or paste lat, lng coordinates.');
+      }
+    } catch {
+      alert('Geocoder unavailable. You can paste lat, lng coordinates directly (e.g. 42.0205, -93.7445).');
+    }
+  }
+
+  // --- Export with Layer Options ---
+  function openExportModal() {
+    const checklist = document.getElementById('export-zones-checklist');
+    checklist.innerHTML = '';
+    const zones = state.currentFarm?.zones || [];
+    if (zones.length === 0) {
+      checklist.innerHTML = '<div class="muted-text">No underwriting zones defined.</div>';
+    } else {
+      for (const z of zones) {
+        const lbl = document.createElement('label');
+        lbl.className = 'check-row';
+        lbl.innerHTML = `
+          <input type="checkbox" class="exp-zone-cb" value="${z.id}" ${z.visible ? 'checked' : ''} />
+          <span class="swatch-inline" style="background:${z.color}"></span>
+          <span>${escapeHtml(z.name)}</span>
+        `;
+        checklist.appendChild(lbl);
+      }
+    }
+    document.getElementById('export-modal').classList.remove('hidden');
+  }
+
+  function getExportSelection() {
+    const selectedZoneIds = new Set(
+      Array.from(document.querySelectorAll('.exp-zone-cb:checked')).map((el) => el.value)
+    );
+    return {
+      includeBase: document.getElementById('exp-base').checked,
+      includeBuildings: document.getElementById('exp-buildings').checked,
+      includeFields: document.getElementById('exp-fields').checked,
+      includeBoundaries: document.getElementById('exp-boundaries').checked,
+      selectedZoneIds,
+    };
+  }
+
+  async function withExportVisibility(sel, fn) {
+    // Temporarily apply chosen export layer visibility, run fn, then restore
+    const prevBase = map.hasLayer(baseTileLayer);
+    const prevLabels = labelsTileLayer ? map.hasLayer(labelsTileLayer) : false;
+    const prevBuildings = state.layerVisibility.buildings;
+    const prevFields = state.layerVisibility.fields;
+    const prevBoundaries = state.layerVisibility.boundaries;
+    const prevZoneVis = new Map();
+
+    if (!sel.includeBase) {
+      if (baseTileLayer) map.removeLayer(baseTileLayer);
+      if (labelsTileLayer) map.removeLayer(labelsTileLayer);
+    }
+    state.layerVisibility.buildings = sel.includeBuildings;
+    state.layerVisibility.fields = sel.includeFields;
+    state.layerVisibility.boundaries = sel.includeBoundaries;
+    syncFeatureGroupVisibility();
+
+    for (const z of state.currentFarm.zones || []) {
+      prevZoneVis.set(z.id, z.visible);
+      const grp = zoneLayerGroups.get(z.id);
+      if (grp) {
+        if (sel.selectedZoneIds.has(z.id)) grp.addTo(map);
+        else map.removeLayer(grp);
+      }
+    }
+
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      return await fn();
+    } finally {
+      if (prevBase && baseTileLayer) baseTileLayer.addTo(map).bringToBack();
+      if (prevLabels && labelsTileLayer) labelsTileLayer.addTo(map);
+      state.layerVisibility.buildings = prevBuildings;
+      state.layerVisibility.fields = prevFields;
+      state.layerVisibility.boundaries = prevBoundaries;
+      syncFeatureGroupVisibility();
+      for (const z of state.currentFarm.zones || []) {
+        const grp = zoneLayerGroups.get(z.id);
+        if (grp) {
+          if (prevZoneVis.get(z.id)) grp.addTo(map);
+          else map.removeLayer(grp);
+        }
+      }
+    }
+  }
+
+  async function captureMapDataUrl(sel) {
+    return withExportVisibility(sel, async () => {
+      const mapEl = document.getElementById('map');
+      const canvas = await html2canvas(mapEl, {
+        useCORS: true,
+        allowTaint: false,
+        backgroundColor: '#0b0f17',
+        scale: 2,
+      });
+      return canvas.toDataURL('image/png');
+    });
+  }
+
+  async function handleExportPNG() {
+    const sel = getExportSelection();
+    const dataUrl = await captureMapDataUrl(sel);
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${(state.currentFarm?.name || 'farm').replace(/\s+/g, '_')}_map.png`;
+    a.click();
+    document.getElementById('export-modal').classList.add('hidden');
+  }
+
+  function handleExportGeoJSON() {
+    const sel = getExportSelection();
+    const features = [];
+
+    for (const z of state.currentFarm.zones || []) {
+      if (!sel.selectedZoneIds.has(z.id)) continue;
+      features.push({
+        ...z.geojson,
+        properties: {
+          layer: 'underwriting_zone',
+          name: z.name,
+          zone_type: z.zone_type,
+          risk_tier: z.risk_tier,
+          coverage_limit: z.coverage_limit,
+          deductible: z.deductible,
+          area_sqm: z.area_sqm,
+          perimeter_m: z.perimeter_m,
+          notes: z.notes,
+        },
+      });
+    }
+
+    for (const f of state.currentFarm.features || []) {
+      if (f.feature_type === 'building' && !sel.includeBuildings) continue;
+      if (f.feature_type === 'field' && !sel.includeFields) continue;
+      if (f.feature_type === 'boundary' && !sel.includeBoundaries) continue;
+      features.push({
+        ...f.geojson,
+        properties: {
+          layer: f.feature_type,
+          name: f.name,
+          subtype: f.subtype,
+          insured_value: f.insured_value,
+          construction_type: f.construction_type,
+          roof_type: f.roof_type,
+          year_built: f.year_built,
+          irrigation: f.irrigation,
+          area_sqm: f.area_sqm,
+          perimeter_m: f.perimeter_m,
+          notes: f.notes,
+        },
+      });
+    }
+
+    const fc = {
+      type: 'FeatureCollection',
+      name: state.currentFarm.name,
+      features,
+    };
+    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(state.currentFarm.name || 'farm').replace(/\s+/g, '_')}.geojson`;
+    a.click();
+    URL.revokeObjectURL(url);
+    document.getElementById('export-modal').classList.add('hidden');
+  }
+
+  async function handlePrintReport() {
+    const sel = getExportSelection();
+    const imgData = await captureMapDataUrl(sel);
+    document.getElementById('export-modal').classList.add('hidden');
+
+    const f = state.currentFarm;
+    const zones = (f.zones || []).filter((z) => sel.selectedZoneIds.has(z.id));
+    const buildings = sel.includeBuildings
+      ? (f.features || []).filter((x) => x.feature_type === 'building')
+      : [];
+    const fields = sel.includeFields
+      ? (f.features || []).filter((x) => x.feature_type === 'field')
+      : [];
+
+    const reportEl = document.getElementById('print-report');
+    reportEl.innerHTML = `
+      <div class="report-toolbar">
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save as PDF</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-close-report">Close Preview</button>
+      </div>
+      <div class="report-header">
+        <div>
+          <h1>${escapeHtml(f.name)} — Underwriting GIS Report</h1>
+          <div class="report-meta">
+            <strong>Farm Type:</strong> ${escapeHtml(f.farm_type)} &nbsp;|&nbsp;
+            <strong>Policy #:</strong> ${escapeHtml(f.policy_number || 'N/A')} &nbsp;|&nbsp;
+            <strong>Insured:</strong> ${escapeHtml(f.insured_name || 'N/A')} &nbsp;|&nbsp;
+            <strong>Location:</strong> ${escapeHtml(f.address || 'N/A')}
+          </div>
+        </div>
+        <div class="report-meta">Generated ${new Date().toLocaleDateString()}</div>
+      </div>
+
+      <img src="${imgData}" class="report-map-img" alt="Farm Map Snapshot" />
+
+      ${
+        zones.length
+          ? `<h3>Underwriting Zones (${zones.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Zone Name</th><th>Type</th><th>Risk Tier</th><th>Area</th><th>Coverage Limit</th><th>Deductible</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${zones
+                   .map(
+                     (z) => `<tr>
+                       <td><span class="swatch-inline" style="background:${z.color}"></span> ${escapeHtml(z.name)}</td>
+                       <td>${escapeHtml(z.zone_type)}</td>
+                       <td>${escapeHtml(z.risk_tier)}</td>
+                       <td>${formatArea(z.area_sqm)}</td>
+                       <td>${formatCurrency(z.coverage_limit)}</td>
+                       <td>${formatCurrency(z.deductible)}</td>
+                       <td>${escapeHtml(z.notes || '')}</td>
+                     </tr>`
+                   )
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        buildings.length
+          ? `<h3>Buildings (${buildings.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Type</th><th>Area</th><th>Insured Value</th><th>Construction / Roof</th><th>Year</th></tr></thead>
+               <tbody>
+                 ${buildings
+                   .map(
+                     (b) => `<tr>
+                       <td>${escapeHtml(b.name)}</td>
+                       <td>${escapeHtml(b.subtype)}</td>
+                       <td>${formatArea(b.area_sqm, true)}</td>
+                       <td>${formatCurrency(b.insured_value)}</td>
+                       <td>${escapeHtml([b.construction_type, b.roof_type].filter(Boolean).join(' / ') || '-')}</td>
+                       <td>${escapeHtml(b.year_built || '-')}</td>
+                     </tr>`
+                   )
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        fields.length
+          ? `<h3>Fields &amp; Parcels (${fields.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Crop / Use</th><th>Area</th><th>Perimeter</th><th>Insured Value</th><th>Irrigation</th></tr></thead>
+               <tbody>
+                 ${fields
+                   .map(
+                     (fl) => `<tr>
+                       <td>${escapeHtml(fl.name)}</td>
+                       <td>${escapeHtml(fl.subtype)}</td>
+                       <td>${formatArea(fl.area_sqm)}</td>
+                       <td>${formatLength(fl.perimeter_m)}</td>
+                       <td>${formatCurrency(fl.insured_value)}</td>
+                       <td>${escapeHtml(fl.irrigation || '-')}</td>
+                     </tr>`
+                   )
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+    `;
+    reportEl.classList.remove('hidden');
+    document.getElementById('btn-close-report').onclick = () =>
+      reportEl.classList.add('hidden');
+  }
+
+  // --- Utilities ---
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function escapeAttr(str) {
+    return escapeHtml(str).replace(/"/g, '&quot;');
+  }
+
+  // --- Event Wiring ---
+  function bindEvents() {
+    document.getElementById('search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      handleSearch(document.getElementById('search-input').value);
+    });
+
+    document.querySelectorAll('.unit-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        state.settings.units = btn.dataset.unit;
+        document.querySelectorAll('.unit-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ units: state.settings.units }),
+        });
+        renderFarmLayers();
+        if (state.selectedItem) openInspector(state.selectedItem.kind, state.selectedItem.id);
+      });
+    });
+
+    document.getElementById('farm-select').addEventListener('change', (e) => {
+      loadFarm(e.target.value);
+    });
+
+    document.getElementById('farm-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.currentFarm) return;
+      const updated = await api(`/api/farms/${state.currentFarm.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: document.getElementById('farm-name').value,
+          farm_type: document.getElementById('farm-type').value,
+          policy_number: document.getElementById('farm-policy').value,
+          insured_name: document.getElementById('farm-insured').value,
+          address: document.getElementById('farm-address').value,
+          notes: document.getElementById('farm-notes').value,
+        }),
+      });
+      state.currentFarm = updated;
+      await loadFarms(updated.id);
+    });
+
+    document.getElementById('btn-save-view').addEventListener('click', async () => {
+      if (!state.currentFarm) return;
+      const c = map.getCenter();
+      await api(`/api/farms/${state.currentFarm.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          center_lat: c.lat,
+          center_lng: c.lng,
+          zoom: map.getZoom(),
+        }),
+      });
+      alert('Saved current map center and zoom as default view for this farm.');
+    });
+
+    document.getElementById('btn-delete-farm').addEventListener('click', async () => {
+      if (!state.currentFarm) return;
+      if (state.farms.length <= 1) {
+        alert('Create another farm before deleting the last remaining farm.');
+        return;
+      }
+      if (!confirm(`Delete farm "${state.currentFarm.name}" and all its mapped layers?`)) return;
+      await api(`/api/farms/${state.currentFarm.id}`, { method: 'DELETE' });
+      await loadFarms();
+    });
+
+    // Draw buttons
+    document.querySelectorAll('.draw-btn[data-draw]').forEach((btn) => {
+      btn.addEventListener('click', () => startDraw(btn.dataset.draw));
+    });
+    document.getElementById('btn-draw-zone-quick').addEventListener('click', () => startDraw('zone'));
+    document.getElementById('btn-cancel-draw').addEventListener('click', () => {
+      map.pm.disableDraw();
+      clearDrawButtons();
+    });
+    document.getElementById('btn-edit-mode').addEventListener('click', () => toggleEditMode());
+
+    // Base Layer & Layer Toggles
+    document.getElementById('base-layer-select').addEventListener('change', async (e) => {
+      setBaseLayer(e.target.value);
+      await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ base_layer: state.settings.base_layer }),
+      });
+    });
+
+    document.getElementById('native-zoom-select').addEventListener('change', async (e) => {
+      state.settings.native_zoom_cap = e.target.value;
+      setBaseLayer(state.settings.base_layer);
+      await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ native_zoom_cap: state.settings.native_zoom_cap }),
+      });
+    });
+
+    document.getElementById('toggle-labels').addEventListener('change', (e) =>
+      setLabelsLayer(e.target.checked)
+    );
+    document.getElementById('toggle-buildings').addEventListener('change', (e) => {
+      state.layerVisibility.buildings = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
+    document.getElementById('toggle-fields').addEventListener('change', (e) => {
+      state.layerVisibility.fields = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
+    document.getElementById('toggle-boundaries').addEventListener('change', (e) => {
+      state.layerVisibility.boundaries = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
+
+    document.getElementById('btn-close-inspector').addEventListener('click', closeInspector);
+
+    // Modals
+    document.querySelectorAll('.modal-close').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById(btn.dataset.close).classList.add('hidden');
+      });
+    });
+
+    document.getElementById('btn-new-farm').addEventListener('click', () => {
+      document.getElementById('new-farm-modal').classList.remove('hidden');
+    });
+
+    document.getElementById('new-farm-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const c = map.getCenter();
+      const created = await api('/api/farms', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('nf-name').value,
+          farm_type: document.getElementById('nf-type').value,
+          policy_number: document.getElementById('nf-policy').value,
+          insured_name: document.getElementById('nf-insured').value,
+          address: document.getElementById('nf-address').value,
+          center_lat: c.lat,
+          center_lng: c.lng,
+          zoom: map.getZoom(),
+        }),
+      });
+      document.getElementById('new-farm-modal').classList.add('hidden');
+      document.getElementById('new-farm-form').reset();
+      await loadFarms(created.id);
+    });
+
+    document.getElementById('btn-settings-modal').addEventListener('click', () => {
+      document.getElementById('set-mapbox').value = state.settings.mapbox_token || '';
+      document.getElementById('set-google').value = state.settings.google_key || '';
+      document.getElementById('set-custom-xyz').value = state.settings.custom_xyz_url || '';
+      document.getElementById('settings-modal').classList.remove('hidden');
+    });
+
+    document.getElementById('settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const updated = await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          mapbox_token: document.getElementById('set-mapbox').value.trim(),
+          google_key: document.getElementById('set-google').value.trim(),
+          custom_xyz_url: document.getElementById('set-custom-xyz').value.trim(),
+        }),
+      });
+      state.settings = { ...state.settings, ...updated };
+      document.getElementById('settings-modal').classList.add('hidden');
+    });
+
+    document.getElementById('btn-export-modal').addEventListener('click', openExportModal);
+    document.getElementById('btn-do-png').addEventListener('click', handleExportPNG);
+    document.getElementById('btn-do-geojson').addEventListener('click', handleExportGeoJSON);
+    document.getElementById('btn-do-print-report').addEventListener('click', handlePrintReport);
+  }
+
+  // --- Boot ---
+  async function init() {
+    const savedSettings = await api('/api/settings');
+    state.settings = { ...state.settings, ...savedSettings };
+
+    document.querySelectorAll('.unit-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.unit === state.settings.units);
+    });
+    document.getElementById('base-layer-select').value = state.settings.base_layer || 'google_sat';
+    document.getElementById('native-zoom-select').value = state.settings.native_zoom_cap || 'auto';
+
+    initMap();
+    bindEvents();
+    await loadFarms();
+  }
+
+  init().catch((err) => {
+    console.error('Failed to initialize AgriShield GIS:', err);
+    alert('Failed to initialize AgriShield GIS: ' + err.message);
+  });
+})();
