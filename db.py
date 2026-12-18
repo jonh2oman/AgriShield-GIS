@@ -4,90 +4,168 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "farms.db")
 
 
-def get_conn():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+def is_mysql():
+    engine = os.environ.get("DB_ENGINE", "").strip().lower()
+    if engine == "mysql":
+        return True
+    if engine == "sqlite":
+        return False
+    return bool(os.environ.get("MYSQL_HOST") and os.environ.get("MYSQL_DATABASE"))
 
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+class DBConnection:
+    """Unified thin wrapper over SQLite and PyMySQL using `?` placeholders."""
+
+    def __init__(self):
+        self.mysql = is_mysql()
+        if self.mysql:
+            import pymysql
+            import pymysql.cursors
+
+            self.conn = pymysql.connect(
+                host=os.environ.get("MYSQL_HOST", "localhost"),
+                port=int(os.environ.get("MYSQL_PORT", 3306)),
+                user=os.environ.get("MYSQL_USER", ""),
+                password=os.environ.get("MYSQL_PASSWORD", ""),
+                database=os.environ.get("MYSQL_DATABASE", ""),
+                charset="utf8mb4",
+                cursorclass=pymysql.cursors.DictCursor,
+                autocommit=False,
+            )
+        else:
+            self.conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON")
+
+    def _prep(self, sql):
+        if self.mysql:
+            return sql.replace("?", "%s")
+        return sql
+
+    def execute(self, sql, params=()):
+        cur = self.conn.cursor()
+        cur.execute(self._prep(sql), params)
+        return cur
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
+def get_conn():
+    return DBConnection()
+
+
+def row_to_dict(row):
+    if row is None:
+        return None
+    return dict(row)
+
+
 def init_db():
     conn = get_conn()
-    cur = conn.cursor()
+    mysql = conn.mysql
 
-    cur.executescript(
-        """
+    text_type = "LONGTEXT" if mysql else "TEXT"
+    engine_suffix = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4" if mysql else ""
+
+    statements = [
+        f"""
+        CREATE TABLE IF NOT EXISTS users (
+            id VARCHAR(36) PRIMARY KEY,
+            username VARCHAR(191) NOT NULL UNIQUE,
+            email VARCHAR(191) DEFAULT '',
+            password_hash VARCHAR(255) NOT NULL,
+            role VARCHAR(32) NOT NULL DEFAULT 'underwriter',
+            created_at VARCHAR(64) NOT NULL
+        ){engine_suffix}
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS farms (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            policy_number TEXT DEFAULT '',
-            farm_type TEXT DEFAULT 'Row Crop',
-            insured_name TEXT DEFAULT '',
-            address TEXT DEFAULT '',
-            center_lat REAL DEFAULT 41.9779,
-            center_lng REAL DEFAULT -93.6253,
-            zoom INTEGER DEFAULT 16,
-            notes TEXT DEFAULT '',
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-
+            id VARCHAR(36) PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            policy_number VARCHAR(128) DEFAULT '',
+            farm_type VARCHAR(128) DEFAULT 'Row Crop',
+            insured_name VARCHAR(255) DEFAULT '',
+            address VARCHAR(255) DEFAULT '',
+            center_lat DOUBLE DEFAULT 41.9779,
+            center_lng DOUBLE DEFAULT -93.6253,
+            zoom INT DEFAULT 16,
+            notes {text_type},
+            created_by VARCHAR(36) DEFAULT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL
+        ){engine_suffix}
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS zones (
-            id TEXT PRIMARY KEY,
-            farm_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            zone_type TEXT DEFAULT 'Primary Coverage',
-            risk_tier TEXT DEFAULT 'Low',
-            color TEXT DEFAULT '#f59e0b',
-            fill_opacity REAL DEFAULT 0.22,
-            visible INTEGER DEFAULT 1,
-            coverage_limit REAL DEFAULT 0,
-            deductible REAL DEFAULT 0,
-            notes TEXT DEFAULT '',
-            geojson TEXT NOT NULL,
-            area_sqm REAL DEFAULT 0,
-            perimeter_m REAL DEFAULT 0,
-            created_at TEXT NOT NULL,
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            zone_type VARCHAR(128) DEFAULT 'Primary Coverage',
+            risk_tier VARCHAR(64) DEFAULT 'Low',
+            color VARCHAR(32) DEFAULT '#f59e0b',
+            fill_opacity DOUBLE DEFAULT 0.22,
+            visible INT DEFAULT 1,
+            coverage_limit DOUBLE DEFAULT 0,
+            deductible DOUBLE DEFAULT 0,
+            notes {text_type},
+            geojson {text_type} NOT NULL,
+            area_sqm DOUBLE DEFAULT 0,
+            perimeter_m DOUBLE DEFAULT 0,
+            created_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
-        );
-
+        ){engine_suffix}
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS features (
-            id TEXT PRIMARY KEY,
-            farm_id TEXT NOT NULL,
-            zone_id TEXT DEFAULT NULL,
-            feature_type TEXT NOT NULL,
-            name TEXT NOT NULL,
-            subtype TEXT DEFAULT '',
-            insured_value REAL DEFAULT 0,
-            construction_type TEXT DEFAULT '',
-            roof_type TEXT DEFAULT '',
-            year_built TEXT DEFAULT '',
-            irrigation TEXT DEFAULT '',
-            notes TEXT DEFAULT '',
-            color TEXT DEFAULT '#3b82f6',
-            geojson TEXT NOT NULL,
-            area_sqm REAL DEFAULT 0,
-            perimeter_m REAL DEFAULT 0,
-            created_at TEXT NOT NULL,
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            zone_id VARCHAR(36) DEFAULT NULL,
+            feature_type VARCHAR(64) NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            subtype VARCHAR(128) DEFAULT '',
+            insured_value DOUBLE DEFAULT 0,
+            construction_type VARCHAR(128) DEFAULT '',
+            roof_type VARCHAR(128) DEFAULT '',
+            year_built VARCHAR(32) DEFAULT '',
+            irrigation VARCHAR(128) DEFAULT '',
+            notes {text_type},
+            color VARCHAR(32) DEFAULT '#3b82f6',
+            geojson {text_type} NOT NULL,
+            area_sqm DOUBLE DEFAULT 0,
+            perimeter_m DOUBLE DEFAULT 0,
+            created_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE,
             FOREIGN KEY (zone_id) REFERENCES zones(id) ON DELETE SET NULL
-        );
-
+        ){engine_suffix}
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        );
-        """
-    )
+            `key` VARCHAR(64) PRIMARY KEY,
+            `value` {text_type} NOT NULL
+        ){engine_suffix}
+        """,
+    ]
 
-    # Default settings
+    for stmt in statements:
+        conn.execute(stmt)
+
     defaults = {
         "units": "both",
         "base_layer": "google_sat",
@@ -97,24 +175,30 @@ def init_db():
         "custom_xyz_url": "",
     }
     for k, v in defaults.items():
-        cur.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v)
-        )
+        if mysql:
+            conn.execute(
+                "INSERT IGNORE INTO settings (`key`, `value`) VALUES (?, ?)",
+                (k, v),
+            )
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (`key`, `value`) VALUES (?, ?)",
+                (k, v),
+            )
 
-    # Seed a sample farm if empty so first-time users see a working example
-    count = cur.execute("SELECT COUNT(*) FROM farms").fetchone()[0]
+    row = conn.execute("SELECT COUNT(*) AS cnt FROM farms").fetchone()
+    count = row["cnt"] if isinstance(row, dict) else row[0]
     if count == 0:
-        _seed_sample_farm(cur)
+        _seed_sample_farm(conn)
 
     conn.commit()
     conn.close()
 
 
-def _seed_sample_farm(cur):
+def _seed_sample_farm(conn):
     farm_id = str(uuid.uuid4())
     ts = now_iso()
-    # Real agricultural parcel near Ames, Iowa (high-res Esri + NAIP coverage)
-    cur.execute(
+    conn.execute(
         """
         INSERT INTO farms (id, name, policy_number, farm_type, insured_name, address,
                            center_lat, center_lng, zoom, notes, created_at, updated_at)
@@ -153,7 +237,7 @@ def _seed_sample_farm(cur):
             ],
         },
     }
-    cur.execute(
+    conn.execute(
         """
         INSERT INTO zones (id, farm_id, name, zone_type, risk_tier, color, fill_opacity,
                            visible, coverage_limit, deductible, notes, geojson, area_sqm, perimeter_m, created_at)
@@ -195,7 +279,7 @@ def _seed_sample_farm(cur):
             ],
         },
     }
-    cur.execute(
+    conn.execute(
         """
         INSERT INTO zones (id, farm_id, name, zone_type, risk_tier, color, fill_opacity,
                            visible, coverage_limit, deductible, notes, geojson, area_sqm, perimeter_m, created_at)
@@ -220,7 +304,6 @@ def _seed_sample_farm(cur):
         ),
     )
 
-    # Sample building
     bldg_geo = {
         "type": "Feature",
         "properties": {},
@@ -237,7 +320,7 @@ def _seed_sample_farm(cur):
             ],
         },
     }
-    cur.execute(
+    conn.execute(
         """
         INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype, insured_value,
                               construction_type, roof_type, year_built, irrigation, notes,
@@ -265,7 +348,6 @@ def _seed_sample_farm(cur):
         ),
     )
 
-    # Sample field
     field_geo = {
         "type": "Feature",
         "properties": {},
@@ -282,7 +364,7 @@ def _seed_sample_farm(cur):
             ],
         },
     }
-    cur.execute(
+    conn.execute(
         """
         INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype, insured_value,
                               construction_type, roof_type, year_built, irrigation, notes,
@@ -309,10 +391,6 @@ def _seed_sample_farm(cur):
             ts,
         ),
     )
-
-
-def row_to_dict(row):
-    return dict(row) if row is not None else None
 
 
 def get_farm_bundle(farm_id):

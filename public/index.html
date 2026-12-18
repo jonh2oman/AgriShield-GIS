@@ -58,6 +58,13 @@
         <button type="button" id="btn-settings-modal" class="btn btn-ghost btn-sm" title="Imagery &amp; API Key Settings">
           Settings
         </button>
+        <button type="button" id="btn-users-modal" class="btn btn-ghost btn-sm hidden" title="Manage Underwriter Accounts">
+          Users
+        </button>
+        <div id="user-pill" class="user-pill hidden">
+          <span id="user-pill-name"></span>
+          <button type="button" id="btn-logout" class="btn btn-ghost btn-xs">Sign Out</button>
+        </div>
       </div>
     </header>
 
@@ -388,6 +395,66 @@
           <button type="submit" class="btn btn-primary btn-sm">Create Farm</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Login / First-Run Admin Setup Overlay -->
+  <div id="auth-overlay" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:400px">
+      <div class="modal-header">
+        <h3 id="auth-title">Sign In to AgriShield GIS</h3>
+      </div>
+      <form id="auth-form" class="modal-body form-grid">
+        <p id="auth-subtitle" class="muted-text">Enter your underwriter credentials to access mapped farms.</p>
+        <label>
+          <span>Username</span>
+          <input type="text" id="auth-username" required autocomplete="username" />
+        </label>
+        <label id="auth-email-wrap" class="hidden">
+          <span>Email (optional)</span>
+          <input type="email" id="auth-email" autocomplete="email" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" id="auth-password" required autocomplete="current-password" />
+        </label>
+        <div id="auth-error" class="auth-error hidden"></div>
+        <div class="form-actions">
+          <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-sm" style="width:100%">Sign In</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- User Management Modal (Admin Only) -->
+  <div id="users-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Underwriter Accounts</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="users-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="users-list" class="layer-list" style="margin-bottom:14px"></div>
+        <form id="add-user-form" class="form-grid" style="border-top:1px solid var(--border);padding-top:12px">
+          <div class="section-header" style="margin-bottom:4px"><span>Add Account</span></div>
+          <div class="form-row-2">
+            <label><span>Username</span><input type="text" id="nu-username" required minlength="3" /></label>
+            <label><span>Role</span>
+              <select id="nu-role">
+                <option value="underwriter">Underwriter</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row-2">
+            <label><span>Email</span><input type="email" id="nu-email" /></label>
+            <label><span>Password (min 6)</span><input type="password" id="nu-password" required minlength="6" /></label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Create User</button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 

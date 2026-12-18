@@ -3,6 +3,8 @@
 
   // --- State ---
   const state = {
+    user: null,
+    authMode: 'login', // 'login' | 'setup'
     farms: [],
     currentFarm: null,
     settings: {
@@ -86,8 +88,13 @@
   async function api(url, options = {}) {
     const res = await fetch(url, {
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       ...options,
     });
+    if (res.status === 401 && !url.startsWith('/api/auth/')) {
+      showAuthOverlay('login');
+      throw new Error('Authentication required');
+    }
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       throw new Error(err.error || 'Request failed');
@@ -1295,10 +1302,141 @@
     document.getElementById('btn-do-png').addEventListener('click', handleExportPNG);
     document.getElementById('btn-do-geojson').addEventListener('click', handleExportGeoJSON);
     document.getElementById('btn-do-print-report').addEventListener('click', handlePrintReport);
+
+    // Auth & User Management
+    document.getElementById('auth-form').addEventListener('submit', handleAuthSubmit);
+    document.getElementById('btn-logout').addEventListener('click', handleLogout);
+    document.getElementById('btn-users-modal').addEventListener('click', openUsersModal);
+    document.getElementById('add-user-form').addEventListener('submit', handleAddUser);
   }
 
-  // --- Boot ---
-  async function init() {
+  function showAuthOverlay(mode) {
+    state.authMode = mode;
+    const overlay = document.getElementById('auth-overlay');
+    const title = document.getElementById('auth-title');
+    const sub = document.getElementById('auth-subtitle');
+    const emailWrap = document.getElementById('auth-email-wrap');
+    const btn = document.getElementById('auth-submit-btn');
+    const errEl = document.getElementById('auth-error');
+    errEl.classList.add('hidden');
+
+    if (mode === 'setup') {
+      title.textContent = 'Create Admin Account';
+      sub.textContent = 'First-time setup: create the primary administrator account for AgriShield GIS.';
+      emailWrap.classList.remove('hidden');
+      btn.textContent = 'Create Admin & Enter';
+    } else {
+      title.textContent = 'Sign In to AgriShield GIS';
+      sub.textContent = 'Enter your underwriter credentials to access mapped farms.';
+      emailWrap.classList.add('hidden');
+      btn.textContent = 'Sign In';
+    }
+    overlay.classList.remove('hidden');
+  }
+
+  function updateUserHeader() {
+    const pill = document.getElementById('user-pill');
+    const nameEl = document.getElementById('user-pill-name');
+    const usersBtn = document.getElementById('btn-users-modal');
+    if (state.user) {
+      pill.classList.remove('hidden');
+      nameEl.textContent = `${state.user.username} (${state.user.role})`;
+      usersBtn.classList.toggle('hidden', state.user.role !== 'admin');
+    } else {
+      pill.classList.add('hidden');
+      usersBtn.classList.add('hidden');
+    }
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    const errEl = document.getElementById('auth-error');
+    errEl.classList.add('hidden');
+    const username = document.getElementById('auth-username').value.trim();
+    const password = document.getElementById('auth-password').value;
+    const email = document.getElementById('auth-email').value.trim();
+
+    try {
+      const endpoint = state.authMode === 'setup' ? '/api/auth/register' : '/api/auth/login';
+      const data = await api(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ username, password, email }),
+      });
+      state.user = data.user;
+      document.getElementById('auth-overlay').classList.add('hidden');
+      document.getElementById('auth-form').reset();
+      updateUserHeader();
+      await loadProtectedApp();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+  }
+
+  async function handleLogout() {
+    await api('/api/auth/logout', { method: 'POST' });
+    state.user = null;
+    updateUserHeader();
+    showAuthOverlay('login');
+  }
+
+  async function openUsersModal() {
+    document.getElementById('users-modal').classList.remove('hidden');
+    await loadUsersList();
+  }
+
+  async function loadUsersList() {
+    const listEl = document.getElementById('users-list');
+    const users = await api('/api/users');
+    listEl.innerHTML = '';
+    for (const u of users) {
+      const row = document.createElement('div');
+      row.className = 'layer-item';
+      row.innerHTML = `
+        <div class="layer-item-left">
+          <div>
+            <div class="layer-item-title">${escapeHtml(u.username)} <span class="layer-item-sub">(${u.role})</span></div>
+            <div class="layer-item-sub">${escapeHtml(u.email || 'No email')}</div>
+          </div>
+        </div>
+        ${
+          u.id !== state.user?.id
+            ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-del-user="${u.id}">Remove</button>`
+            : `<span class="layer-item-sub">You</span>`
+        }
+      `;
+      const delBtn = row.querySelector('[data-del-user]');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          if (!confirm(`Remove account "${u.username}"?`)) return;
+          await api(`/api/users/${u.id}`, { method: 'DELETE' });
+          await loadUsersList();
+        });
+      }
+      listEl.appendChild(row);
+    }
+  }
+
+  async function handleAddUser(e) {
+    e.preventDefault();
+    try {
+      await api('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: document.getElementById('nu-username').value.trim(),
+          email: document.getElementById('nu-email').value.trim(),
+          role: document.getElementById('nu-role').value,
+          password: document.getElementById('nu-password').value,
+        }),
+      });
+      document.getElementById('add-user-form').reset();
+      await loadUsersList();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  async function loadProtectedApp() {
     const savedSettings = await api('/api/settings');
     state.settings = { ...state.settings, ...savedSettings };
 
@@ -1308,9 +1446,23 @@
     document.getElementById('base-layer-select').value = state.settings.base_layer || 'google_sat';
     document.getElementById('native-zoom-select').value = state.settings.native_zoom_cap || 'auto';
 
+    setBaseLayer(state.settings.base_layer || 'google_sat');
+    await loadFarms();
+  }
+
+  // --- Boot ---
+  async function init() {
     initMap();
     bindEvents();
-    await loadFarms();
+
+    const me = await api('/api/auth/me');
+    if (!me.authenticated) {
+      showAuthOverlay(me.has_users ? 'login' : 'setup');
+      return;
+    }
+    state.user = me.user;
+    updateUserHeader();
+    await loadProtectedApp();
   }
 
   init().catch((err) => {
