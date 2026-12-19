@@ -14,6 +14,13 @@
       mapbox_token: '',
       google_key: '',
       custom_xyz_url: '',
+      custom_farm_types: '',
+      custom_building_types: '',
+      custom_silo_types: '',
+      custom_field_types: '',
+      custom_zone_types: '',
+      custom_hazard_types: '',
+      custom_pin_types: '',
     },
     activeDrawMode: null,
     editMode: false,
@@ -48,6 +55,98 @@
   const hazardsGroup = L.layerGroup();
   const pinsGroup = L.layerGroup();
   const layerIndex = new Map(); // "zone:<id>" | "feature:<id>" -> L.Layer
+
+  // --- Custom Dropdown Categories ---
+  const DEFAULT_LISTS = {
+    farm_type: ['Row Crop', 'Dairy', 'Poultry', 'Livestock / Ranch', 'Orchard / Vineyard', 'Greenhouse / Nursery', 'Timber / Forestry', 'Mixed / Other'],
+    building: ['Barn', 'Machine Shed', 'Silo / Grain Bin', 'Farmhouse', 'Milking Parlor', 'Poultry House', 'Greenhouse', 'Storage / Warehouse', 'Other'],
+    silo: ['Grain Bin', 'Tower Silo', 'Bunker / Trench', 'Feed Tank', 'Liquid / Slurry Tank', 'Other'],
+    field: ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other'],
+    zone: ['Primary Coverage', 'High Risk / Flood', 'Wildfire Buffer', 'Exclusion / Uninsured', 'Chemical / Drift Buffer', 'Custom'],
+    hazard: ['Fuel / Propane Tank', 'Grain Dryer', 'Chemical / Fertilizer Storage', 'Fire Pond / Hydrant', 'Electrical Panel / Generator', 'Other'],
+    pin: ['Main Gate / Access', 'Well / Pump', 'Solar Array', 'Electrical Shutoff', 'Manure Lagoon', 'Water Source', 'Other'],
+  };
+
+  const LIST_SETTING_KEYS = {
+    farm_type: 'custom_farm_types',
+    building: 'custom_building_types',
+    silo: 'custom_silo_types',
+    field: 'custom_field_types',
+    zone: 'custom_zone_types',
+    hazard: 'custom_hazard_types',
+    pin: 'custom_pin_types',
+  };
+
+  function getCustomItems(listKey) {
+    const settingKey = LIST_SETTING_KEYS[listKey];
+    const raw = (settingKey && state.settings[settingKey]) || '';
+    return raw.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+
+  function getListOptions(listKey, extraCurrent = '') {
+    const base = DEFAULT_LISTS[listKey] || [];
+    const custom = getCustomItems(listKey);
+    const merged = [...base];
+    for (const c of custom) {
+      if (!merged.includes(c)) merged.push(c);
+    }
+    if (extraCurrent && !merged.includes(extraCurrent)) {
+      merged.push(extraCurrent);
+    }
+    return merged;
+  }
+
+  async function addCustomListOption(listKey, newVal) {
+    const clean = (newVal || '').trim().replace(/,/g, '');
+    if (!clean) return null;
+    const settingKey = LIST_SETTING_KEYS[listKey];
+    if (!settingKey) return clean;
+    const custom = getCustomItems(listKey);
+    if (!custom.includes(clean) && !(DEFAULT_LISTS[listKey] || []).includes(clean)) {
+      custom.push(clean);
+      const joined = custom.join(', ');
+      state.settings[settingKey] = joined;
+      await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ [settingKey]: joined }),
+      });
+    }
+    return clean;
+  }
+
+  function renderSelectOptionsHtml(listKey, selectedVal) {
+    const opts = getListOptions(listKey, selectedVal);
+    return (
+      opts.map((o) => `<option value="${escapeAttr(o)}" ${selectedVal === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('') +
+      `<option value="__add_custom__">+ Add Custom...</option>`
+    );
+  }
+
+  function populateSelectElement(selectEl, listKey, selectedVal) {
+    if (!selectEl) return;
+    const val = selectedVal || selectEl.value || (DEFAULT_LISTS[listKey] && DEFAULT_LISTS[listKey][0]) || '';
+    selectEl.innerHTML = renderSelectOptionsHtml(listKey, val);
+    selectEl.dataset.prevValue = val;
+  }
+
+  function attachCustomSelectHandler(selectEl, listKey) {
+    if (!selectEl) return;
+    selectEl.onchange = async () => {
+      if (selectEl.value !== '__add_custom__') {
+        selectEl.dataset.prevValue = selectEl.value;
+        return;
+      }
+      const label = prompt('Enter new custom type name:');
+      if (!label || !label.trim()) {
+        selectEl.value = selectEl.dataset.prevValue || '';
+        return;
+      }
+      const added = await addCustomListOption(listKey, label);
+      populateSelectElement(selectEl, listKey, added);
+      selectEl.value = added;
+      selectEl.dataset.prevValue = added;
+    };
+  }
 
   // --- Helpers: Units & Formatting ---
   function formatArea(sqm, forceSmallUnits = false) {
@@ -868,9 +967,7 @@
         <div class="form-row-2">
           <label><span>Zone Type</span>
             <select id="ins-zone-type">
-              ${['Primary Coverage', 'High Risk / Flood', 'Wildfire Buffer', 'Exclusion / Uninsured', 'Chemical / Drift Buffer', 'Custom']
-                .map((t) => `<option value="${t}" ${z.zone_type === t ? 'selected' : ''}>${t}</option>`)
-                .join('')}
+              ${renderSelectOptionsHtml('zone', z.zone_type)}
             </select>
           </label>
           <label><span>Risk Tier</span>
@@ -892,6 +989,7 @@
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
       `;
+      attachCustomSelectHandler(document.getElementById('ins-zone-type'), 'zone');
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         const updated = await api(`/api/zones/${z.id}`, {
@@ -959,18 +1057,22 @@
         meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}`;
       }
 
-      const subtypeOptions = isBldg
-        ? ['Barn', 'Machine Shed', 'Silo / Grain Bin', 'Farmhouse', 'Milking Parlor', 'Poultry House', 'Greenhouse', 'Storage / Warehouse', 'Other']
+      const listKeyForSubtype = isBldg
+        ? 'building'
         : isSilo
-        ? ['Grain Bin', 'Tower Silo', 'Bunker / Trench', 'Feed Tank', 'Liquid / Slurry Tank', 'Other']
+        ? 'silo'
+        : isHazard
+        ? 'hazard'
+        : isPin
+        ? 'pin'
+        : f.feature_type === 'field'
+        ? 'field'
+        : null;
+
+      const subtypeOptions = listKeyForSubtype
+        ? getListOptions(listKeyForSubtype, f.subtype)
         : isMeasure
         ? ['Structure Separation', 'Setback Distance', 'Utility / Road Clearance', 'Other']
-        : isHazard
-        ? ['Fuel / Propane Tank', 'Grain Dryer', 'Chemical / Fertilizer Storage', 'Fire Pond / Hydrant', 'Electrical Panel / Generator', 'Other']
-        : isPin
-        ? ['Main Gate / Access', 'Well / Pump', 'Solar Array', 'Electrical Shutoff', 'Manure Lagoon', 'Water Source', 'Other']
-        : f.feature_type === 'field'
-        ? ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other']
         : ['Perimeter', 'Easement', 'Fence Line'];
 
       const zoneOptions = (state.currentFarm.zones || [])
@@ -982,7 +1084,11 @@
         <div class="form-row-2">
           <label><span>Category / Type</span>
             <select id="ins-subtype">
-              ${subtypeOptions.map((o) => `<option value="${o}" ${f.subtype === o ? 'selected' : ''}>${o}</option>`).join('')}
+              ${
+                listKeyForSubtype
+                  ? renderSelectOptionsHtml(listKeyForSubtype, f.subtype)
+                  : subtypeOptions.map((o) => `<option value="${o}" ${f.subtype === o ? 'selected' : ''}>${o}</option>`).join('')
+              }
             </select>
           </label>
           ${
@@ -1049,6 +1155,9 @@
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
       `;
+      if (listKeyForSubtype) {
+        attachCustomSelectHandler(document.getElementById('ins-subtype'), listKeyForSubtype);
+      }
       document.getElementById('btn-expand-notes').onclick = () => openNotesModal(f.id);
       form.onsubmit = async (ev) => {
         ev.preventDefault();
@@ -1236,7 +1345,9 @@
     state.currentFarm = await api(`/api/farms/${farmId}`);
     const f = state.currentFarm;
     document.getElementById('farm-name').value = f.name || '';
-    document.getElementById('farm-type').value = f.farm_type || 'Row Crop';
+    const farmTypeEl = document.getElementById('farm-type');
+    populateSelectElement(farmTypeEl, 'farm_type', f.farm_type || 'Row Crop');
+    attachCustomSelectHandler(farmTypeEl, 'farm_type');
     document.getElementById('farm-policy').value = f.policy_number || '';
     document.getElementById('farm-insured').value = f.insured_name || '';
     document.getElementById('farm-address').value = f.address || '';
@@ -1954,6 +2065,9 @@
     });
 
     document.getElementById('btn-new-farm').addEventListener('click', () => {
+      const nfTypeEl = document.getElementById('nf-type');
+      populateSelectElement(nfTypeEl, 'farm_type', 'Row Crop');
+      attachCustomSelectHandler(nfTypeEl, 'farm_type');
       document.getElementById('new-farm-modal').classList.remove('hidden');
     });
 
@@ -1982,6 +2096,13 @@
       document.getElementById('set-mapbox').value = state.settings.mapbox_token || '';
       document.getElementById('set-google').value = state.settings.google_key || '';
       document.getElementById('set-custom-xyz').value = state.settings.custom_xyz_url || '';
+      document.getElementById('set-custom-farm-types').value = state.settings.custom_farm_types || '';
+      document.getElementById('set-custom-building-types').value = state.settings.custom_building_types || '';
+      document.getElementById('set-custom-silo-types').value = state.settings.custom_silo_types || '';
+      document.getElementById('set-custom-field-types').value = state.settings.custom_field_types || '';
+      document.getElementById('set-custom-zone-types').value = state.settings.custom_zone_types || '';
+      document.getElementById('set-custom-hazard-types').value = state.settings.custom_hazard_types || '';
+      document.getElementById('set-custom-pin-types').value = state.settings.custom_pin_types || '';
       document.getElementById('settings-modal').classList.remove('hidden');
     });
 
@@ -1993,10 +2114,23 @@
           mapbox_token: document.getElementById('set-mapbox').value.trim(),
           google_key: document.getElementById('set-google').value.trim(),
           custom_xyz_url: document.getElementById('set-custom-xyz').value.trim(),
+          custom_farm_types: document.getElementById('set-custom-farm-types').value.trim(),
+          custom_building_types: document.getElementById('set-custom-building-types').value.trim(),
+          custom_silo_types: document.getElementById('set-custom-silo-types').value.trim(),
+          custom_field_types: document.getElementById('set-custom-field-types').value.trim(),
+          custom_zone_types: document.getElementById('set-custom-zone-types').value.trim(),
+          custom_hazard_types: document.getElementById('set-custom-hazard-types').value.trim(),
+          custom_pin_types: document.getElementById('set-custom-pin-types').value.trim(),
         }),
       });
       state.settings = { ...state.settings, ...updated };
       document.getElementById('settings-modal').classList.add('hidden');
+      if (state.currentFarm) {
+        populateSelectElement(document.getElementById('farm-type'), 'farm_type', document.getElementById('farm-type').value);
+      }
+      if (state.selectedItem) {
+        openInspector(state.selectedItem.kind, state.selectedItem.id);
+      }
     });
 
     document.getElementById('btn-export-modal').addEventListener('click', openExportModal);

@@ -14,7 +14,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -385,9 +385,9 @@
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal" style="max-width:540px;max-height:88vh;overflow-y:auto">
       <div class="modal-header">
-        <h3>Imagery &amp; API Key Settings</h3>
+        <h3>Imagery, Keys &amp; Custom Categories</h3>
         <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="settings-modal">✕</button>
       </div>
       <form id="settings-form" class="modal-body form-grid">
@@ -406,6 +406,40 @@
           <span>Custom XYZ Tile URL (optional)</span>
           <input type="text" id="set-custom-xyz" placeholder="https://tiles.example.com/{z}/{x}/{y}.png" />
         </label>
+
+        <div class="section-header" style="margin-top:8px;margin-bottom:2px;border-top:1px solid var(--border);padding-top:10px">
+          <span>Custom Dropdown Categories (comma-separated)</span>
+        </div>
+        <p class="muted-text">You can also add new types on the fly using <strong>+ Add Custom...</strong> inside any dropdown.</p>
+        <label>
+          <span>Custom Farm Types</span>
+          <input type="text" id="set-custom-farm-types" placeholder="e.g. Aquaculture, Maple Sugarbush, Equestrian" />
+        </label>
+        <label>
+          <span>Custom Building / Structure Types</span>
+          <input type="text" id="set-custom-building-types" placeholder="e.g. Riding Arena, Cold Storage, Sugar Shack" />
+        </label>
+        <label>
+          <span>Custom Silo / Tank Types</span>
+          <input type="text" id="set-custom-silo-types" placeholder="e.g. Biogas Digester, Milk Bulk Tank" />
+        </label>
+        <label>
+          <span>Custom Field / Crop Types</span>
+          <input type="text" id="set-custom-field-types" placeholder="e.g. Cranberry Bog, Hemp, Christmas Trees" />
+        </label>
+        <label>
+          <span>Custom Underwriting Zone Types</span>
+          <input type="text" id="set-custom-zone-types" placeholder="e.g. Coastal Wind Zone, Sinkhole Buffer" />
+        </label>
+        <label>
+          <span>Custom Hazard Types</span>
+          <input type="text" id="set-custom-hazard-types" placeholder="e.g. Anhydrous Ammonia Tank, Wood Boiler" />
+        </label>
+        <label>
+          <span>Custom Site Pin Types</span>
+          <input type="text" id="set-custom-pin-types" placeholder="e.g. Backup Generator, Scale House" />
+        </label>
+
         <div class="form-actions">
           <button type="submit" class="btn btn-primary btn-sm">Save Settings</button>
         </div>
@@ -583,6 +617,6 @@
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>
