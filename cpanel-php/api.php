@@ -1,8 +1,20 @@
 <?php
 declare(strict_types=1);
 
+$privateSessDir = dirname(__DIR__) . '/repositories/AgriShield-GIS/.sessions';
+if (!is_dir($privateSessDir)) {
+    @mkdir($privateSessDir, 0700, true);
+}
+if (is_dir($privateSessDir) && is_writable($privateSessDir)) {
+    session_save_path($privateSessDir);
+}
+
+$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+    || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
 session_set_cookie_params([
     'httponly' => true,
+    'secure' => $isHttps,
     'samesite' => 'Lax',
 ]);
 session_start();
@@ -222,6 +234,14 @@ function init_schema(PDO $pdo): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            ip VARCHAR(64) PRIMARY KEY,
+            attempts INT NOT NULL DEFAULT 0,
+            locked_until INT NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
     foreach (["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"] as $colDef) {
         try {
             $pdo->exec("ALTER TABLE features ADD COLUMN $colDef");
@@ -393,6 +413,7 @@ if ($method === 'POST' && $route === 'auth/register') {
         ->execute([$userId, $username, $email, $hash, $role, now_iso()]);
 
     if ($cnt === 0) {
+        session_regenerate_id(true);
         $_SESSION['user_id'] = $userId;
         $_SESSION['username'] = $username;
         $_SESSION['email'] = $email;
@@ -403,6 +424,16 @@ if ($method === 'POST' && $route === 'auth/register') {
 }
 
 if ($method === 'POST' && $route === 'auth/login') {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $now = time();
+    $attStmt = $pdo->prepare('SELECT attempts, locked_until FROM login_attempts WHERE ip = ?');
+    $attStmt->execute([$ip]);
+    $att = $attStmt->fetch();
+    if ($att && (int)$att['locked_until'] > $now) {
+        $mins = (int)ceil(((int)$att['locked_until'] - $now) / 60);
+        json_out(429, ['error' => "Too many failed login attempts. Try again in {$mins} minute(s)."]);
+    }
+
     $data = read_json();
     $username = trim((string)($data['username'] ?? ''));
     $password = (string)($data['password'] ?? '');
@@ -412,9 +443,15 @@ if ($method === 'POST' && $route === 'auth/login') {
     $user = $stmt->fetch();
 
     if (!$user || !password_verify($password, $user['password_hash'])) {
+        $newAttempts = ($att && (int)$att['locked_until'] <= $now) ? ((int)$att['attempts'] + 1) : 1;
+        $lockedUntil = $newAttempts >= 5 ? ($now + 900) : 0; // 15 min lockout after 5 failures
+        $pdo->prepare('INSERT INTO login_attempts (ip, attempts, locked_until) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE attempts = VALUES(attempts), locked_until = VALUES(locked_until)')
+            ->execute([$ip, $newAttempts, $lockedUntil]);
         json_out(401, ['error' => 'Invalid username or password']);
     }
 
+    $pdo->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([$ip]);
+    session_regenerate_id(true);
     $_SESSION['user_id'] = $user['id'];
     $_SESSION['username'] = $user['username'];
     $_SESSION['email'] = $user['email'] ?? '';
