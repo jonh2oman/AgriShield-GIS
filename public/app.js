@@ -64,7 +64,50 @@
     field: ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other'],
     zone: ['Primary Coverage', 'High Risk / Flood', 'Wildfire Buffer', 'Exclusion / Uninsured', 'Chemical / Drift Buffer', 'Custom'],
     hazard: ['Fuel / Propane Tank', 'Grain Dryer', 'Chemical / Fertilizer Storage', 'Fire Pond / Hydrant', 'Electrical Panel / Generator', 'Other'],
-    pin: ['Main Gate / Access', 'Well / Pump', 'Solar Array', 'Electrical Shutoff', 'Manure Lagoon', 'Water Source', 'Other'],
+    pin: [
+      'Fire Hydrant',
+      'Dry Hydrant / Draft Point',
+      'Fire Pond / Cistern',
+      'Sprinkler / Standpipe Valve',
+      'Main Gate / Access',
+      'Secondary / Field Gate',
+      'Bridge / Culvert (Weight Limit)',
+      'Scale / Weigh Station',
+      'Main Electrical Shutoff',
+      'Backup Generator',
+      'Gas / Propane Shutoff',
+      'Solar Array / Inverter',
+      'Wind Turbine / Tower',
+      'Well / Irrigation Pump',
+      'Manure Lagoon / Pit',
+      'Septic / Drain Field',
+      'Feedlot / Livestock Pen',
+      'Loading Dock / Chute',
+      'Weather Station / Sensor',
+      'Other',
+    ],
+  };
+
+  const PIN_META = {
+    'Fire Hydrant': { icon: '🚒', color: '#ef4444' },
+    'Dry Hydrant / Draft Point': { icon: '💧', color: '#f87171' },
+    'Fire Pond / Cistern': { icon: '🌊', color: '#06b6d4' },
+    'Sprinkler / Standpipe Valve': { icon: '🚿', color: '#38bdf8' },
+    'Main Gate / Access': { icon: '🚧', color: '#eab308' },
+    'Secondary / Field Gate': { icon: '🚪', color: '#facc15' },
+    'Bridge / Culvert (Weight Limit)': { icon: '🌉', color: '#f59e0b' },
+    'Scale / Weigh Station': { icon: '⚖️', color: '#a3e635' },
+    'Main Electrical Shutoff': { icon: '⚡', color: '#fbbf24' },
+    'Backup Generator': { icon: '🔌', color: '#fb923c' },
+    'Gas / Propane Shutoff': { icon: '🔥', color: '#f97316' },
+    'Solar Array / Inverter': { icon: '☀️', color: '#fde047' },
+    'Wind Turbine / Tower': { icon: '🌬️', color: '#94a3b8' },
+    'Well / Irrigation Pump': { icon: '🚰', color: '#3b82f6' },
+    'Manure Lagoon / Pit': { icon: '🟤', color: '#a16207' },
+    'Septic / Drain Field': { icon: '♻️', color: '#84cc16' },
+    'Feedlot / Livestock Pen': { icon: '🐄', color: '#d97706' },
+    'Loading Dock / Chute': { icon: '📦', color: '#64748b' },
+    'Weather Station / Sensor': { icon: '🌡️', color: '#38bdf8' },
   };
 
   const LIST_SETTING_KEYS = {
@@ -660,13 +703,26 @@
       if (isHazard || isPin) {
         const coords = f.geojson?.geometry?.coordinates || [0, 0];
         const latlng = [coords[1], coords[0]];
-        layer = L.circleMarker(latlng, {
-          radius: isHazard ? 8 : 7,
-          color: '#ffffff',
-          weight: 2,
-          fillColor: f.color || (isHazard ? '#f97316' : '#eab308'),
-          fillOpacity: 1,
-        });
+        if (isPin) {
+          const meta = PIN_META[f.subtype] || { icon: '📍', color: f.color || '#eab308' };
+          const bg = f.color && f.color !== '#eab308' ? f.color : meta.color;
+          layer = L.marker(latlng, {
+            icon: L.divIcon({
+              className: '',
+              html: `<div class="pin-badge-icon" style="background:${bg}">${meta.icon}</div>`,
+              iconSize: [26, 26],
+              iconAnchor: [13, 13],
+            }),
+          });
+        } else {
+          layer = L.circleMarker(latlng, {
+            radius: 8,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: f.color || '#f97316',
+            fillOpacity: 1,
+          });
+        }
         if (isHazard) {
           const bufM = Number(f.geojson?.properties?.buffer_m ?? 30.48);
           if (bufM > 0) {
