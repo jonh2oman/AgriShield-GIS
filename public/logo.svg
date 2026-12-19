@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ag-grad" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="50%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="ag-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#162033"/>
+      <stop offset="100%" stop-color="#0b111d"/>
+    </linearGradient>
+    <clipPath id="shield-clip">
+      <path d="M32 11L15 18.5V31.5C15 43.2 22.3 52.8 32 56C41.7 52.8 49 43.2 49 31.5V18.5L32 11Z"/>
+    </clipPath>
+  </defs>
+
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#ag-bg)" stroke="rgba(255,255,255,0.18)" stroke-width="1.5"/>
+
+  <!-- Shield Outline -->
+  <path d="M32 11L15 18.5V31.5C15 43.2 22.3 52.8 32 56C41.7 52.8 49 43.2 49 31.5V18.5L32 11Z"
+        stroke="url(#ag-grad)" stroke-width="3" stroke-linejoin="round"/>
+
+  <!-- Contoured Agricultural Field Rows inside Shield -->
+  <g clip-path="url(#shield-clip)" stroke="url(#ag-grad)" stroke-width="2.6" stroke-linecap="round">
+    <path d="M12 31C21 31 28 36 33 43"/>
+    <path d="M12 37C19 37 25 41 29 48"/>
+    <path d="M23 55C27 42 36 34 52 33"/>
+    <path d="M30 56C34 45 41 39 52 38"/>
+    <path d="M37 56C40 48 45 44 52 43"/>
+  </g>
+
+  <!-- Satellite Orbit Arc & Node -->
+  <path d="M38 11.5C46.5 10.5 53.5 16.5 52.5 25" stroke="url(#ag-grad)" stroke-width="1.8" stroke-linecap="round" opacity="0.85"/>
+  <circle cx="48.5" cy="14.5" r="2.8" fill="#34d399"/>
+</svg>

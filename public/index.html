@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AgriShield GIS — Farm Underwriting &amp; Parcel Mapping</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,19 +15,14 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <div id="app" class="hidden">
     <!-- Top Header Bar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-logo">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/>
-            <path d="M8 13l3 3 5-6"/>
-          </svg>
-        </div>
+        <img src="/logo.svg" alt="AgriShield GIS" width="36" height="36" style="border-radius:9px;display:block" />
         <div>
           <div class="brand-title">AgriShield GIS</div>
           <div class="brand-sub">Farm Underwriting &amp; Asset Mapping</div>
@@ -501,12 +497,7 @@
   <div id="auth-overlay" class="auth-splash hidden">
     <div class="auth-splash-card">
       <div class="auth-splash-brand">
-        <div class="brand-logo" style="width:44px;height:44px">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/>
-            <path d="M8 13l3 3 5-6"/>
-          </svg>
-        </div>
+        <img src="/logo.svg" alt="AgriShield GIS" width="48" height="48" style="border-radius:12px;display:block" />
         <div>
           <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em">AgriShield GIS</div>
           <div style="font-size:12px;color:var(--text-muted)">Farm Underwriting &amp; Geospatial Risk Platform</div>
@@ -656,6 +647,6 @@
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>
