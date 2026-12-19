@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=17" />
+  <link rel="stylesheet" href="/styles.css?v=18" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -207,6 +207,9 @@
             <button type="button" id="btn-edit-mode" class="draw-btn" title="Edit existing polygon vertices">
               Edit
             </button>
+            <button type="button" id="btn-locate-me" class="draw-btn" title="Show my live GPS location on map">
+              📍 GPS
+            </button>
             <button type="button" id="btn-cancel-draw" class="draw-btn hidden">
               Cancel
             </button>
@@ -230,7 +233,10 @@
       <aside class="sidebar right-sidebar">
         <!-- Base Map & Feature Layers -->
         <div class="panel-section">
-          <div class="section-header"><span>GIS Map Layers</span></div>
+          <div class="section-header">
+            <span>GIS Map Layers</span>
+            <button type="button" id="btn-import-modal" class="btn btn-ghost btn-xs" title="Import KML or GeoJSON boundaries">Import KML/JSON</button>
+          </div>
           <label class="layer-select-label">
             <span>Satellite / Base Imagery</span>
             <select id="base-layer-select" class="select-input">
@@ -729,6 +735,16 @@
             <span>Email Address</span>
             <input type="email" id="pref-email" placeholder="you@company.com" />
           </label>
+          <div class="form-row-2">
+            <label>
+              <span>Company / Brokerage Name (PDF Header)</span>
+              <input type="text" id="pref-company" placeholder="e.g. Atlantic Ag Insurance" />
+            </label>
+            <label>
+              <span>Company Logo (PDF Header)</span>
+              <input type="file" id="pref-company-logo" accept="image/*" style="padding:4px" />
+            </label>
+          </div>
 
           <div class="section-header" style="margin-top:8px;margin-bottom:2px;border-top:1px solid var(--border);padding-top:10px">
             <span>Theme &amp; Workspace Layout</span>
@@ -857,6 +873,35 @@
     </div>
   </div>
 
+  <!-- Import KML / GeoJSON Modal -->
+  <div id="import-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:460px">
+      <div class="modal-header">
+        <h3>Import KML or GeoJSON Parcels</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="import-modal">✕</button>
+      </div>
+      <form id="import-form" class="modal-body form-grid">
+        <p class="muted-text">Import parcel polygons, fields, or zone boundaries from county GIS exports or drone surveys (<code>.kml</code>, <code>.geojson</code>, <code>.json</code>).</p>
+        <label>
+          <span>Select File</span>
+          <input type="file" id="import-file" accept=".kml,.geojson,.json" required />
+        </label>
+        <label>
+          <span>Import Polygons As</span>
+          <select id="import-target-type">
+            <option value="field">Fields &amp; Parcels</option>
+            <option value="zone">Underwriting Zones</option>
+            <option value="boundary">Property Borders</option>
+            <option value="building">Buildings</option>
+          </select>
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Import Into Current Farm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Printable Report Overlay (hidden unless printing/previewing) -->
   <div id="print-report" class="print-report hidden"></div>
 
@@ -865,6 +910,6 @@
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
-  <script src="/app.js?v=17"></script>
+  <script src="/app.js?v=18"></script>
 </body>
 </html>

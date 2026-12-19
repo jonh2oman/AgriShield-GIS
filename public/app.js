@@ -123,6 +123,50 @@
     'Weather Station / Sensor': { icon: '🌡️', color: '#38bdf8' },
   };
 
+  const RISK_CHECKS = [
+    { id: 'lightning', label: 'Lightning Protection Installed' },
+    { id: 'alarms', label: 'Smoke / Heat / Fire Alarms' },
+    { id: 'sprinkler', label: 'Sprinklers / Suppression System' },
+    { id: 'elec_ok', label: 'Electrical Up-to-Date / No Hazards' },
+    { id: 'clear_50', label: '50 ft Clearance from Combustibles' },
+    { id: 'fuel_diked', label: 'Fuel / Propane Containment' },
+  ];
+
+  function computeRiskGrade(checks) {
+    const n = Array.isArray(checks) ? checks.length : 0;
+    const grade = n >= 5 ? 'A' : n >= 4 ? 'B' : n >= 3 ? 'C' : n >= 2 ? 'D' : 'F';
+    return `${n}/${RISK_CHECKS.length} (Grade ${grade})`;
+  }
+
+  function getNearestFireWater(feature) {
+    const waterTypes = new Set([
+      'Fire Hydrant',
+      'Dry Hydrant / Draft Point',
+      'Fire Pond / Cistern',
+      'Sprinkler / Standpipe Valve',
+      'Water Source',
+      'Fire Pond / Hydrant',
+    ]);
+    const candidates = (state.currentFarm?.features || []).filter(
+      (x) => (x.feature_type === 'pin' || x.feature_type === 'hazard') && waterTypes.has(x.subtype)
+    );
+    if (candidates.length === 0 || !feature?.geojson) return null;
+    try {
+      const center = turf.centroid(feature.geojson);
+      let best = null;
+      for (const c of candidates) {
+        if (!c.geojson) continue;
+        const distM = turf.distance(center, c.geojson, { units: 'kilometers' }) * 1000;
+        if (!best || distM < best.distance_m) {
+          best = { pin: c, distance_m: distM };
+        }
+      }
+      return best;
+    } catch {
+      return null;
+    }
+  }
+
   const LIST_SETTING_KEYS = {
     farm_type: 'custom_farm_types',
     building: 'custom_building_types',
@@ -1114,7 +1158,9 @@
         meas.innerHTML = `Measured Distance: <strong>${formatLength(f.perimeter_m)}</strong>`;
       } else if (isSilo) {
         const radiusM = f.geojson?.properties?.radius_m || Math.sqrt((f.area_sqm || 0) / Math.PI);
-        meas.innerHTML = `Diameter: ${formatLength(radiusM * 2)}<br/>Footprint: ${formatArea(f.area_sqm, true)}<br/>Circumference: ${formatLength(f.perimeter_m)}`;
+        const nearW = getNearestFireWater(f);
+        const waterLine = nearW ? `<br/>Nearest Water/Hydrant: <strong>${formatLength(nearW.distance_m)}</strong> (${escapeHtml(nearW.pin.name)})` : '';
+        meas.innerHTML = `Diameter: ${formatLength(radiusM * 2)}<br/>Footprint: ${formatArea(f.area_sqm, true)}<br/>Circumference: ${formatLength(f.perimeter_m)}${waterLine}`;
       } else if (isHazard) {
         const bufM = Number(f.geojson?.properties?.buffer_m ?? 30.48);
         const exposures = getHazardExposures(f);
@@ -1126,7 +1172,9 @@
         const c = f.geojson?.geometry?.coordinates || [0, 0];
         meas.innerHTML = `Coordinates: ${Number(c[1]).toFixed(5)}, ${Number(c[0]).toFixed(5)}`;
       } else {
-        meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}`;
+        const nearW = isBldg ? getNearestFireWater(f) : null;
+        const waterLine = nearW ? `<br/>Nearest Water/Hydrant: <strong>${formatLength(nearW.distance_m)}</strong> (${escapeHtml(nearW.pin.name)})` : '';
+        meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}${waterLine}`;
       }
 
       const listKeyForSubtype = isBldg
@@ -1225,6 +1273,16 @@
           <div id="ins-poultry-wrap" class="${showPoultry ? '' : 'hidden'}">
             <label><span>Flock Size</span><input type="text" id="ins-flock-size" value="${escapeAttr(m.flock_size || '')}" placeholder="e.g. 25,000 birds" /></label>
           </div>
+          <div style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px;display:flex;flex-direction:column;gap:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted)">Risk Protection Checklist</span>
+              <span id="ins-risk-grade" class="risk-badge risk-Low">${computeRiskGrade(m.risk_checks)}</span>
+            </div>
+            ${RISK_CHECKS.map((rc) => {
+              const checked = (m.risk_checks || []).includes(rc.id) ? 'checked' : '';
+              return `<label class="check-row" style="font-size:12px"><input type="checkbox" class="ins-risk-cb" value="${rc.id}" ${checked} /><span>${escapeHtml(rc.label)}</span></label>`;
+            }).join('')}
+          </div>
         `;
               })()
             : isSilo
@@ -1272,6 +1330,12 @@
       }
       if (isBldg) {
         attachCustomSelectHandler(document.getElementById('ins-heat-source'), 'heat_source');
+        form.querySelectorAll('.ins-risk-cb').forEach((cb) => {
+          cb.addEventListener('change', () => {
+            const checkedIds = Array.from(form.querySelectorAll('.ins-risk-cb:checked')).map((x) => x.value);
+            document.getElementById('ins-risk-grade').textContent = computeRiskGrade(checkedIds);
+          });
+        });
       }
       document.getElementById('btn-expand-notes').onclick = () => openNotesModal(f.id);
       form.onsubmit = async (ev) => {
@@ -1310,6 +1374,7 @@
             fan_size: document.getElementById('ins-fan-size').value.trim(),
             airflow_cfm: document.getElementById('ins-airflow-cfm').value.trim(),
             flock_size: document.getElementById('ins-flock-size').value.trim(),
+            risk_checks: Array.from(form.querySelectorAll('.ins-risk-cb:checked')).map((x) => x.value),
           };
         } else if (isSilo) {
           payload.construction_type = document.getElementById('ins-const').value;
@@ -1353,10 +1418,16 @@
     box.innerHTML = `
       <div class="section-header" style="margin-bottom:6px">
         <span>Site Inspection Photos</span>
-        <label class="btn btn-ghost btn-xs" style="cursor:pointer;margin:0;flex-direction:row">
-          + Upload Photo
-          <input type="file" id="ins-photo-input" accept="image/*" style="display:none" />
-        </label>
+        <div style="display:flex;gap:4px">
+          <label class="btn btn-ghost btn-xs" style="cursor:pointer;margin:0;flex-direction:row" title="Take photo with camera on mobile/tablet">
+            📷 Camera
+            <input type="file" id="ins-camera-input" accept="image/*" capture="environment" style="display:none" />
+          </label>
+          <label class="btn btn-ghost btn-xs" style="cursor:pointer;margin:0;flex-direction:row">
+            + Upload
+            <input type="file" id="ins-photo-input" accept="image/*" style="display:none" />
+          </label>
+        </div>
       </div>
       <div id="ins-photo-grid" class="photo-grid"></div>
     `;
@@ -1387,7 +1458,7 @@
       }
     }
 
-    document.getElementById('ins-photo-input').onchange = async (ev) => {
+    const handlePhotoFile = async (ev) => {
       const file = ev.target.files?.[0];
       if (!file) return;
       const caption = prompt('Optional photo caption (e.g. Roof condition, Main breaker):', file.name) || file.name;
@@ -1405,6 +1476,8 @@
       await renderInspectorPhotosSection(kind, id);
       openPhotoModal(created, kind, id);
     };
+    document.getElementById('ins-photo-input').onchange = handlePhotoFile;
+    document.getElementById('ins-camera-input').onchange = handlePhotoFile;
   }
 
   function openPhotoModal(photo, kind, ownerId) {
@@ -1849,6 +1922,7 @@
         <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save as PDF</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-close-report">Close Preview</button>
       </div>
+      ${buildReportBrandHeaderHtml()}
       <div class="report-header">
         <div>
           <h1>${escapeHtml(f.name)} — Underwriting GIS Report</h1>
@@ -2118,6 +2192,11 @@
       clearDrawButtons();
     });
     document.getElementById('btn-edit-mode').addEventListener('click', () => toggleEditMode());
+    document.getElementById('btn-locate-me').addEventListener('click', toggleLocateMe);
+    document.getElementById('btn-import-modal').addEventListener('click', () => {
+      document.getElementById('import-modal').classList.remove('hidden');
+    });
+    document.getElementById('import-form').addEventListener('submit', handleImportSubmit);
 
     // Collapsible Sidebars
     const leftSb = document.querySelector('.left-sidebar');
@@ -2659,6 +2738,8 @@
     document.getElementById('pref-display-name').value = p.display_name || '';
     document.getElementById('pref-title').value = p.title || '';
     document.getElementById('pref-email').value = state.user?.email || '';
+    document.getElementById('pref-company').value = p.company_name || '';
+    document.getElementById('pref-company-logo').value = '';
     document.getElementById('pref-accent').value = p.accent || '#3b82f6';
     document.getElementById('pref-glass').value = p.glass || 'frosted';
     document.getElementById('pref-layout').value = p.layout || 'both_open';
@@ -2671,9 +2752,15 @@
 
   async function handleSavePrefs(e) {
     e.preventDefault();
+    const existingLogo = state.user?.preferences?.company_logo || '';
+    const logoFile = document.getElementById('pref-company-logo').files?.[0];
+    const company_logo = logoFile ? await resizeImageToDataUrl(logoFile, 420, 0.85) : existingLogo;
+
     const prefs = {
       display_name: document.getElementById('pref-display-name').value.trim(),
       title: document.getElementById('pref-title').value.trim(),
+      company_name: document.getElementById('pref-company').value.trim(),
+      company_logo,
       accent: document.getElementById('pref-accent').value,
       glass: document.getElementById('pref-glass').value,
       layout: document.getElementById('pref-layout').value,
@@ -2920,7 +3007,7 @@
           },
           {
             heading: 'Detailed Building & Silo Schedule',
-            headers: ['Name', 'Kind', 'Type', 'Area', 'Insured Value', '$/sq ft', 'Construction / Updates', 'Heat & Ventilation / Capacity', 'Zone', 'Notes'],
+            headers: ['Name', 'Kind', 'Type', 'Area', 'Insured Value', '$/sq ft', 'Construction / Updates', 'Heat & Ventilation / Capacity', 'Nearest Water', 'Risk Grade', 'Zone', 'Notes'],
             rows: structures.map((s) => {
               const sqft = (Number(s.area_sqm) || 0) * 10.763910417;
               const val = Number(s.insured_value) || 0;
@@ -2941,6 +3028,9 @@
                 s.capacity,
                 s.silo_height,
               ].filter(Boolean).join(' · ') || '-';
+              const nearW = getNearestFireWater(s);
+              const waterStr = nearW ? `${formatLength(nearW.distance_m)} (${nearW.pin.name})` : '-';
+              const gradeStr = s.feature_type === 'building' ? computeRiskGrade(m.risk_checks) : '-';
               return [
                 s.name,
                 s.feature_type === 'silo' ? 'Silo/Bin' : 'Building',
@@ -2950,6 +3040,8 @@
                 sqft > 0 ? `$${(val / sqft).toFixed(2)}` : '-',
                 constStr,
                 ventParts,
+                waterStr,
+                gradeStr,
                 zName,
                 s.notes || '',
               ];
@@ -3236,6 +3328,7 @@
         <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save as PDF</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-close-rep-print">Close Preview</button>
       </div>
+      ${buildReportBrandHeaderHtml()}
       <div class="report-header">
         <div>
           <h1>${escapeHtml(activeReportData.title)}</h1>
@@ -3331,6 +3424,160 @@
       body: JSON.stringify({ user_id: userId, permission: perm }),
     });
     await loadShareTargetsAndList();
+  }
+
+  // --- GPS Locate Me & KML/GeoJSON Import ---
+  let gpsWatchId = null;
+  let gpsMarker = null;
+  let gpsCircle = null;
+
+  function toggleLocateMe() {
+    const btn = document.getElementById('btn-locate-me');
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser.');
+      return;
+    }
+    if (gpsWatchId !== null) {
+      navigator.geolocation.clearWatch(gpsWatchId);
+      gpsWatchId = null;
+      if (gpsMarker) map.removeLayer(gpsMarker);
+      if (gpsCircle) map.removeLayer(gpsCircle);
+      gpsMarker = null;
+      gpsCircle = null;
+      btn.classList.remove('active');
+      return;
+    }
+    btn.classList.add('active');
+    let firstFix = true;
+    gpsWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude, accuracy } = pos.coords;
+        const ll = [latitude, longitude];
+        if (!gpsMarker) {
+          gpsMarker = L.circleMarker(ll, { radius: 8, color: '#ffffff', weight: 2, fillColor: '#3b82f6', fillOpacity: 1 }).addTo(map);
+          gpsCircle = L.circle(ll, { radius: accuracy, color: '#3b82f6', weight: 1, fillOpacity: 0.12 }).addTo(map);
+        } else {
+          gpsMarker.setLatLng(ll);
+          gpsCircle.setLatLng(ll).setRadius(accuracy);
+        }
+        if (firstFix) {
+          map.setView(ll, Math.max(map.getZoom(), 18));
+          firstFix = false;
+        }
+      },
+      (err) => {
+        alert('Could not get GPS location: ' + err.message);
+        btn.classList.remove('active');
+        gpsWatchId = null;
+      },
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+  }
+
+  function parseKmlToGeoJson(kmlText) {
+    const doc = new DOMParser().parseFromString(kmlText, 'text/xml');
+    const placemarks = Array.from(doc.getElementsByTagName('Placemark'));
+    const features = [];
+    for (const pm of placemarks) {
+      const name = pm.getElementsByTagName('name')[0]?.textContent?.trim() || 'Imported Parcel';
+      const polys = Array.from(pm.getElementsByTagName('Polygon'));
+      for (const poly of polys) {
+        const coordText = poly.getElementsByTagName('coordinates')[0]?.textContent?.trim();
+        if (!coordText) continue;
+        const ring = coordText
+          .split(/\s+/)
+          .map((pt) => pt.split(',').map(Number))
+          .filter((p) => p.length >= 2 && !isNaN(p[0]) && !isNaN(p[1]))
+          .map((p) => [p[0], p[1]]);
+        if (ring.length < 3) continue;
+        const first = ring[0], last = ring[ring.length - 1];
+        if (first[0] !== last[0] || first[1] !== last[1]) ring.push(first);
+        features.push({
+          type: 'Feature',
+          properties: { name },
+          geometry: { type: 'Polygon', coordinates: [ring] },
+        });
+      }
+    }
+    return { type: 'FeatureCollection', features };
+  }
+
+  async function handleImportSubmit(e) {
+    e.preventDefault();
+    if (!state.currentFarm) return;
+    const file = document.getElementById('import-file').files?.[0];
+    const targetType = document.getElementById('import-target-type').value;
+    if (!file) return;
+
+    const text = await file.text();
+    let fc;
+    try {
+      fc = file.name.toLowerCase().endsWith('.kml') ? parseKmlToGeoJson(text) : JSON.parse(text);
+    } catch (err) {
+      alert('Invalid KML or GeoJSON file: ' + err.message);
+      return;
+    }
+    const items = fc.type === 'FeatureCollection' ? (fc.features || []) : fc.type === 'Feature' ? [fc] : [];
+    const polys = items.filter((g) => g?.geometry?.type === 'Polygon' || g?.geometry?.type === 'MultiPolygon');
+    if (polys.length === 0) {
+      alert('No polygon boundaries found in that file.');
+      return;
+    }
+
+    let imported = 0;
+    for (const g of polys) {
+      const { area_sqm, perimeter_m } = computeGeoMetrics(g);
+      const name = g.properties?.name || g.properties?.Name || `Imported ${targetType} ${imported + 1}`;
+      if (targetType === 'zone') {
+        const created = await api(`/api/farms/${state.currentFarm.id}/zones`, {
+          method: 'POST',
+          body: JSON.stringify({ name, geojson: g, area_sqm, perimeter_m, color: '#f59e0b' }),
+        });
+        state.currentFarm.zones.push(created);
+      } else {
+        const colorMap = { field: '#22c55e', boundary: '#a855f7', building: '#3b82f6' };
+        const created = await api(`/api/farms/${state.currentFarm.id}/features`, {
+          method: 'POST',
+          body: JSON.stringify({
+            feature_type: targetType,
+            name,
+            subtype: targetType === 'field' ? 'Other' : targetType === 'boundary' ? 'Perimeter' : 'Barn',
+            color: colorMap[targetType] || '#22c55e',
+            geojson: g,
+            area_sqm,
+            perimeter_m,
+          }),
+        });
+        state.currentFarm.features.push(created);
+      }
+      imported += 1;
+    }
+
+    document.getElementById('import-modal').classList.add('hidden');
+    document.getElementById('import-form').reset();
+    renderFarmLayers();
+    if (polys[0]) {
+      const b = L.geoJSON(polys[0]).getBounds();
+      if (b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 18 });
+    }
+    alert(`Imported ${imported} polygon(s) into ${state.currentFarm.name}.`);
+  }
+
+  function buildReportBrandHeaderHtml() {
+    const p = state.user?.preferences || {};
+    const comp = p.company_name || '';
+    const logo = p.company_logo || '';
+    const prep = [p.display_name || state.user?.username || '', p.title || ''].filter(Boolean).join(' · ');
+    if (!comp && !logo && !prep) return '';
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #cbd5e1">
+        <div style="display:flex;align-items:center;gap:12px">
+          ${logo ? `<img src="${logo}" style="max-height:46px;max-width:160px;object-fit:contain" />` : ''}
+          ${comp ? `<div style="font-size:17px;font-weight:700;color:#0f172a">${escapeHtml(comp)}</div>` : ''}
+        </div>
+        ${prep ? `<div style="font-size:12px;color:#475569">Prepared by: <strong>${escapeHtml(prep)}</strong></div>` : ''}
+      </div>
+    `;
   }
 
   // --- Boot ---
