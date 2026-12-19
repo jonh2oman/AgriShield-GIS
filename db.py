@@ -183,6 +183,7 @@ def init_db():
             zone_id VARCHAR(36) DEFAULT NULL,
             filename VARCHAR(255) DEFAULT '',
             caption VARCHAR(255) DEFAULT '',
+            notes {text_type},
             data_url {text_type} NOT NULL,
             created_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
@@ -250,6 +251,10 @@ def init_db():
         pass
     try:
         conn.execute("ALTER TABLE farms ADD COLUMN work_order_id VARCHAR(64) DEFAULT ''")
+    except Exception:
+        pass
+    try:
+        conn.execute(f"ALTER TABLE photos ADD COLUMN notes {text_type}")
     except Exception:
         pass
 

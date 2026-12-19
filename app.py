@@ -804,6 +804,25 @@ def upload_photo(farm_id):
     return jsonify(row), 201
 
 
+@app.put("/api/photos/<photo_id>")
+@login_required
+def update_photo(photo_id):
+    data = request.get_json(silent=True) or {}
+    conn = db.get_conn()
+    row = db.row_to_dict(conn.execute("SELECT * FROM photos WHERE id = ?", (photo_id,)).fetchone())
+    if not row:
+        conn.close()
+        return jsonify({"error": "Photo not found"}), 404
+    caption = data.get("caption", row.get("caption", ""))
+    notes = data.get("notes", row.get("notes", ""))
+    conn.execute("UPDATE photos SET caption = ?, notes = ? WHERE id = ?", (caption, notes, photo_id))
+    db.log_audit(conn, row["farm_id"], session.get("username"), f"Updated photo notes: {caption or row.get('filename', 'photo')}")
+    conn.commit()
+    updated = dict(conn.execute("SELECT * FROM photos WHERE id = ?", (photo_id,)).fetchone())
+    conn.close()
+    return jsonify(updated)
+
+
 @app.delete("/api/photos/<photo_id>")
 @login_required
 def delete_photo(photo_id):

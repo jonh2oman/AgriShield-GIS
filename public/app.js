@@ -1371,16 +1371,13 @@
       for (const p of photos) {
         const wrap = document.createElement('div');
         wrap.className = 'photo-thumb-wrap';
+        const hasPhotoNotes = (p.notes || '').trim().length > 0;
         wrap.innerHTML = `
-          <img src="${p.data_url}" alt="${escapeAttr(p.caption || p.filename)}" title="${escapeAttr(p.caption || p.filename)}" />
+          <img src="${p.data_url}" alt="${escapeAttr(p.caption || p.filename)}" title="${escapeAttr((p.caption || p.filename) + (hasPhotoNotes ? ' — ' + p.notes : ''))}" />
+          ${hasPhotoNotes ? `<span style="position:absolute;bottom:2px;left:2px;background:rgba(11,17,29,0.85);color:#93c5fd;font-size:10px;padding:1px 4px;border-radius:3px" title="Has Photo Notes">📝</span>` : ''}
           <button type="button" class="photo-del-btn" title="Delete Photo">✕</button>
         `;
-        wrap.querySelector('img').onclick = () => {
-          const w = window.open('', '_blank');
-          if (w) {
-            w.document.write(`<title>${escapeHtml(p.caption || p.filename)}</title><body style="margin:0;background:#0b0f17;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="${p.data_url}" style="max-width:96vw;max-height:96vh"/></body>`);
-          }
-        };
+        wrap.querySelector('img').onclick = () => openPhotoModal(p, kind, id);
         wrap.querySelector('.photo-del-btn').onclick = async () => {
           if (!confirm('Delete this inspection photo?')) return;
           await api(`/api/photos/${p.id}`, { method: 'DELETE' });
@@ -1395,7 +1392,7 @@
       if (!file) return;
       const caption = prompt('Optional photo caption (e.g. Roof condition, Main breaker):', file.name) || file.name;
       const dataUrl = await resizeImageToDataUrl(file, 1100, 0.78);
-      await api(`/api/farms/${state.currentFarm.id}/photos`, {
+      const created = await api(`/api/farms/${state.currentFarm.id}/photos`, {
         method: 'POST',
         body: JSON.stringify({
           feature_id: kind === 'feature' ? id : null,
@@ -1405,8 +1402,56 @@
           data_url: dataUrl,
         }),
       });
-      renderInspectorPhotosSection(kind, id);
+      await renderInspectorPhotosSection(kind, id);
+      openPhotoModal(created, kind, id);
     };
+  }
+
+  function openPhotoModal(photo, kind, ownerId) {
+    const modal = document.getElementById('photo-modal');
+    document.getElementById('photo-modal-title').textContent = photo.caption || photo.filename || 'Inspection Photo';
+    document.getElementById('photo-modal-img').src = photo.data_url;
+    document.getElementById('photo-modal-meta').textContent =
+      `File: ${photo.filename || 'photo.jpg'} · Uploaded ${new Date(photo.created_at).toLocaleString()}`;
+    document.getElementById('photo-modal-caption').value = photo.caption || '';
+    document.getElementById('photo-modal-notes').value = photo.notes || '';
+
+    const dlBtn = document.getElementById('btn-photo-download');
+    dlBtn.href = photo.data_url;
+    dlBtn.download = photo.filename || 'inspection-photo.jpg';
+
+    document.getElementById('btn-photo-fullsize').onclick = () => {
+      const w = window.open('', '_blank');
+      if (w) {
+        w.document.write(
+          `<title>${escapeHtml(photo.caption || photo.filename)}</title><body style="margin:0;background:#0b0f17;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="${photo.data_url}" style="max-width:96vw;max-height:96vh"/></body>`
+        );
+      }
+    };
+
+    document.getElementById('btn-photo-delete').onclick = async () => {
+      if (!confirm('Delete this inspection photo?')) return;
+      await api(`/api/photos/${photo.id}`, { method: 'DELETE' });
+      modal.classList.add('hidden');
+      renderInspectorPhotosSection(kind, ownerId);
+    };
+
+    document.getElementById('photo-modal-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const updated = await api(`/api/photos/${photo.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          caption: document.getElementById('photo-modal-caption').value.trim(),
+          notes: document.getElementById('photo-modal-notes').value,
+        }),
+      });
+      photo.caption = updated.caption;
+      photo.notes = updated.notes;
+      modal.classList.add('hidden');
+      renderInspectorPhotosSection(kind, ownerId);
+    };
+
+    modal.classList.remove('hidden');
   }
 
   function resizeImageToDataUrl(file, maxWidth, quality) {
@@ -1968,7 +2013,8 @@
                  .map(
                    (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
                      <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                     <div style="font-size:11px;font-weight:600;margin-top:4px;color:#0f172a">${escapeHtml(p.caption || p.filename)}</div>
+                     ${p.notes ? `<div style="font-size:11px;margin-top:2px;color:#475569">${escapeHtml(p.notes)}</div>` : ''}
                    </div>`
                  )
                  .join('')}

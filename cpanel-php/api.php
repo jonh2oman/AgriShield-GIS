@@ -210,6 +210,7 @@ function init_schema(PDO $pdo): void {
             zone_id VARCHAR(36) DEFAULT NULL,
             filename VARCHAR(255) DEFAULT '',
             caption VARCHAR(255) DEFAULT '',
+            notes LONGTEXT,
             data_url LONGTEXT NOT NULL,
             created_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
@@ -276,6 +277,11 @@ function init_schema(PDO $pdo): void {
     }
     try {
         $pdo->exec("ALTER TABLE farms ADD COLUMN work_order_id VARCHAR(64) DEFAULT ''");
+    } catch (Throwable $e) {
+        // Column already exists
+    }
+    try {
+        $pdo->exec("ALTER TABLE photos ADD COLUMN notes LONGTEXT");
     } catch (Throwable $e) {
         // Column already exists
     }
@@ -1140,16 +1146,30 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'photos') {
     }
 }
 
-// DELETE /api/photos/<id>
-if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'photos') {
+// PUT/DELETE /api/photos/<id>
+if (count($parts) === 2 && $parts[0] === 'photos') {
     require_login();
-    $pCheck = $pdo->prepare('SELECT farm_id FROM photos WHERE id = ?');
+    $pCheck = $pdo->prepare('SELECT farm_id, filename, caption FROM photos WHERE id = ?');
     $pCheck->execute([$parts[1]]);
-    $pFarmId = $pCheck->fetchColumn();
-    if (!$pFarmId) json_out(404, ['error' => 'Photo not found']);
-    require_farm_access($pdo, $pFarmId, 'edit');
-    $pdo->prepare('DELETE FROM photos WHERE id = ?')->execute([$parts[1]]);
-    json_out(200, ['deleted' => $parts[1]]);
+    $pRow = $pCheck->fetch();
+    if (!$pRow) json_out(404, ['error' => 'Photo not found']);
+
+    if ($method === 'PUT') {
+        require_farm_access($pdo, $pRow['farm_id'], 'edit');
+        $data = read_json();
+        $caption = array_key_exists('caption', $data) ? (string)$data['caption'] : ($pRow['caption'] ?? '');
+        $notes = array_key_exists('notes', $data) ? (string)$data['notes'] : '';
+        $pdo->prepare('UPDATE photos SET caption = ?, notes = ? WHERE id = ?')->execute([$caption, $notes, $parts[1]]);
+        log_audit($pdo, $pRow['farm_id'], 'Updated photo notes: ' . ($caption ?: $pRow['filename']));
+        $stmt = $pdo->prepare('SELECT * FROM photos WHERE id = ?');
+        $stmt->execute([$parts[1]]);
+        json_out(200, $stmt->fetch());
+    }
+    if ($method === 'DELETE') {
+        require_farm_access($pdo, $pRow['farm_id'], 'edit');
+        $pdo->prepare('DELETE FROM photos WHERE id = ?')->execute([$parts[1]]);
+        json_out(200, ['deleted' => $parts[1]]);
+    }
 }
 
 // Snapshots: GET/POST /api/farms/<id>/snapshots
