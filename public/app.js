@@ -740,46 +740,7 @@
           <div class="layer-item-actions">
             <span class="risk-badge risk-${z.risk_tier}">${z.risk_tier}</span>
           </div>
-          ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+        `;
         const checkbox = item.querySelector('input[type="checkbox"]');
         checkbox.addEventListener('click', (ev) => ev.stopPropagation());
         checkbox.addEventListener('change', async () => {
@@ -837,46 +798,7 @@
             ${hasNotes ? `<button type="button" class="btn btn-ghost btn-xs btn-note-pop" title="View Free-Form Notes">Notes</button>` : ''}
             <span class="layer-item-sub">${f.insured_value ? formatCurrency(f.insured_value) : ''}</span>
           </div>
-          ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+        `;
         const noteBtn = item.querySelector('.btn-note-pop');
         if (noteBtn) {
           noteBtn.addEventListener('click', (ev) => {
@@ -969,46 +891,7 @@
           <button type="submit" class="btn btn-primary btn-sm">Save Zone</button>
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
-        ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+      `;
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         const updated = await api(`/api/zones/${z.id}`, {
@@ -1165,46 +1048,7 @@
           <button type="submit" class="btn btn-primary btn-sm">Save</button>
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
-        ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+      `;
       document.getElementById('btn-expand-notes').onclick = () => openNotesModal(f.id);
       form.onsubmit = async (ev) => {
         ev.preventDefault();
@@ -1278,45 +1122,6 @@
         </label>
       </div>
       <div id="ins-photo-grid" class="photo-grid"></div>
-      ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
     `;
     form.parentNode.appendChild(box);
 
@@ -1332,46 +1137,7 @@
         wrap.innerHTML = `
           <img src="${p.data_url}" alt="${escapeAttr(p.caption || p.filename)}" title="${escapeAttr(p.caption || p.filename)}" />
           <button type="button" class="photo-del-btn" title="Delete Photo">✕</button>
-          ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+        `;
         wrap.querySelector('img').onclick = () => {
           const w = window.open('', '_blank');
           if (w) {
@@ -1524,46 +1290,7 @@
           <input type="checkbox" class="exp-zone-cb" value="${z.id}" ${z.visible ? 'checked' : ''} />
           <span class="swatch-inline" style="background:${z.color}"></span>
           <span>${escapeHtml(z.name)}</span>
-          ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+        `;
         checklist.appendChild(lbl);
       }
     }
@@ -2099,6 +1826,18 @@
       const collapsed = rightSb.classList.toggle('collapsed');
       btnRight.textContent = collapsed ? '◀' : '▶';
       setTimeout(() => map && map.invalidateSize(), 220);
+    });
+
+    // Collapsible sections inside Right Sidebar
+    rightSb.querySelectorAll('.panel-section:not(.inspector-section) .section-header').forEach((hdr) => {
+      hdr.style.cursor = 'pointer';
+      hdr.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const sec = hdr.closest('.panel-section');
+        Array.from(sec.children).forEach((child) => {
+          if (child !== hdr) child.classList.toggle('hidden');
+        });
+      });
     });
 
     // Collapsible & Movable Draw Toolbar
