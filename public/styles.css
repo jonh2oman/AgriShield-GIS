@@ -324,6 +324,10 @@ input:focus, select:focus, textarea:focus {
   background: #090d16;
 }
 
+path.leaflet-interactive:focus {
+  outline: none;
+}
+
 /* Floating Draw Toolbar */
 .draw-toolbar {
   position: absolute;
