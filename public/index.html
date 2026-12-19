@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -82,7 +82,10 @@
         <div class="panel-section" id="farm-details-section">
           <div class="section-header">
             <span>Farm Identification</span>
-            <button type="button" id="btn-delete-farm" class="btn btn-danger-ghost btn-xs">Delete</button>
+            <div style="display:flex;gap:4px">
+              <button type="button" id="btn-share-farm" class="btn btn-ghost btn-xs hidden">Share</button>
+              <button type="button" id="btn-delete-farm" class="btn btn-danger-ghost btn-xs">Delete</button>
+            </div>
           </div>
           <form id="farm-form" class="form-grid">
             <label>
@@ -659,6 +662,35 @@
     </div>
   </div>
 
+  <!-- Share Farm Modal (Owner Only) -->
+  <div id="share-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:460px">
+      <div class="modal-header">
+        <h3 id="share-modal-title">Share Farm</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="share-modal">✕</button>
+      </div>
+      <div class="modal-body form-grid">
+        <p class="muted-text">Grant another underwriter view or edit access to this farm.</p>
+        <form id="share-farm-form" class="form-row-2" style="align-items:end">
+          <label>
+            <span>User</span>
+            <select id="share-user-select" required></select>
+          </label>
+          <label>
+            <span>Permission</span>
+            <select id="share-perm-select">
+              <option value="view">View Only</option>
+              <option value="edit">Can Edit</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm" style="grid-column:1/-1">Share Farm</button>
+        </form>
+        <div class="section-header" style="margin-top:8px;margin-bottom:2px"><span>Shared With</span></div>
+        <div id="share-list" class="layer-list" style="max-height:180px"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Printable Report Overlay (hidden unless printing/previewing) -->
   <div id="print-report" class="print-report hidden"></div>
 
@@ -667,6 +699,6 @@
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

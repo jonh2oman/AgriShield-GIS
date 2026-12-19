@@ -1330,13 +1330,24 @@
     for (const f of state.farms) {
       const opt = document.createElement('option');
       opt.value = f.id;
-      opt.textContent = `${f.name} (${f.farm_type})`;
+      const roleTag =
+        f.access_role && f.access_role !== 'owner'
+          ? ` [Shared · ${f.access_role === 'edit' ? 'Edit' : 'View'}]`
+          : '';
+      opt.textContent = `${f.name} (${f.farm_type})${roleTag}`;
       sel.appendChild(opt);
     }
     const targetId = selectId || (state.farms[0] && state.farms[0].id);
     if (targetId) {
       sel.value = targetId;
       await loadFarm(targetId);
+    } else {
+      state.currentFarm = null;
+      clearAllFarmLayers();
+      renderLayerLists();
+      document.getElementById('farm-form').reset();
+      document.getElementById('btn-share-farm').classList.add('hidden');
+      document.getElementById('btn-delete-farm').classList.add('hidden');
     }
   }
 
@@ -1344,6 +1355,14 @@
     closeInspector();
     state.currentFarm = await api(`/api/farms/${farmId}`);
     const f = state.currentFarm;
+    const isOwner = !f.access_role || f.access_role === 'owner';
+    const canEdit = isOwner || f.access_role === 'edit';
+
+    document.getElementById('btn-share-farm').classList.toggle('hidden', !isOwner);
+    document.getElementById('btn-delete-farm').classList.toggle('hidden', !isOwner);
+    document.getElementById('draw-toolbar').classList.toggle('hidden', !canEdit);
+    document.querySelector('#farm-form button[type="submit"]').disabled = !canEdit;
+
     document.getElementById('farm-name').value = f.name || '';
     const farmTypeEl = document.getElementById('farm-type');
     populateSelectElement(farmTypeEl, 'farm_type', f.farm_type || 'Row Crop');
@@ -2156,6 +2175,10 @@
     document.getElementById('btn-logout').addEventListener('click', handleLogout);
     document.getElementById('btn-users-modal').addEventListener('click', openUsersModal);
     document.getElementById('add-user-form').addEventListener('submit', handleAddUser);
+
+    // Farm Sharing
+    document.getElementById('btn-share-farm').addEventListener('click', openShareModal);
+    document.getElementById('share-farm-form').addEventListener('submit', handleShareFarm);
   }
 
   function showAuthOverlay(mode) {
@@ -2926,6 +2949,70 @@
     `;
     reportEl.classList.remove('hidden');
     document.getElementById('btn-close-rep-print').onclick = () => reportEl.classList.add('hidden');
+  }
+
+  async function openShareModal() {
+    if (!state.currentFarm) return;
+    document.getElementById('share-modal-title').textContent = `Share — ${state.currentFarm.name}`;
+    document.getElementById('share-modal').classList.remove('hidden');
+    await loadShareTargetsAndList();
+  }
+
+  async function loadShareTargetsAndList() {
+    const userSel = document.getElementById('share-user-select');
+    const listEl = document.getElementById('share-list');
+    const [targets, shares] = await Promise.all([
+      api('/api/users/share-targets'),
+      api(`/api/farms/${state.currentFarm.id}/shares`),
+    ]);
+
+    userSel.innerHTML = '';
+    if (targets.length === 0) {
+      userSel.innerHTML = '<option value="">No other users available</option>';
+    } else {
+      for (const u of targets) {
+        const opt = document.createElement('option');
+        opt.value = u.id;
+        opt.textContent = `${u.username} (${u.role})`;
+        userSel.appendChild(opt);
+      }
+    }
+
+    listEl.innerHTML = '';
+    if (shares.length === 0) {
+      listEl.innerHTML = '<div class="muted-text">Not shared with anyone yet (private to you).</div>';
+      return;
+    }
+    for (const s of shares) {
+      const row = document.createElement('div');
+      row.className = 'layer-item';
+      row.innerHTML = `
+        <div class="layer-item-left">
+          <div>
+            <div class="layer-item-title">${escapeHtml(s.username)}</div>
+            <div class="layer-item-sub">${s.permission === 'edit' ? 'Can Edit' : 'View Only'}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-danger-ghost btn-xs">Revoke</button>
+      `;
+      row.querySelector('button').onclick = async () => {
+        await api(`/api/farms/${state.currentFarm.id}/shares/${s.id}`, { method: 'DELETE' });
+        await loadShareTargetsAndList();
+      };
+      listEl.appendChild(row);
+    }
+  }
+
+  async function handleShareFarm(e) {
+    e.preventDefault();
+    const userId = document.getElementById('share-user-select').value;
+    const perm = document.getElementById('share-perm-select').value;
+    if (!userId) return;
+    await api(`/api/farms/${state.currentFarm.id}/shares`, {
+      method: 'POST',
+      body: JSON.stringify({ user_id: userId, permission: perm }),
+    });
+    await loadShareTargetsAndList();
   }
 
   // --- Boot ---

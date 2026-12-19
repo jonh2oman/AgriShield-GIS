@@ -244,6 +244,19 @@ function init_schema(PDO $pdo): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS farm_shares (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            shared_with_user_id VARCHAR(36) NOT NULL,
+            permission VARCHAR(16) NOT NULL DEFAULT 'view',
+            created_at VARCHAR(64) NOT NULL,
+            UNIQUE KEY uniq_farm_user (farm_id, shared_with_user_id),
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE,
+            FOREIGN KEY (shared_with_user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
     foreach (["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"] as $colDef) {
         try {
             $pdo->exec("ALTER TABLE features ADD COLUMN $colDef");
@@ -394,6 +407,42 @@ function totp_uri(string $username, string $secret): string {
     $issuer = rawurlencode('AgriShield GIS');
     $acct = rawurlencode($username);
     return "otpauth://totp/{$issuer}:{$acct}?secret={$secret}&issuer={$issuer}&digits=6&period=30";
+}
+
+// --- Per-User Farm Access & Sharing Helpers ---
+function claim_unowned_farms(PDO $pdo): void {
+    $adminId = $pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1")->fetchColumn();
+    if ($adminId) {
+        $pdo->prepare("UPDATE farms SET created_by = ? WHERE created_by IS NULL OR created_by = ''")->execute([$adminId]);
+    }
+}
+
+function get_farm_access(PDO $pdo, string $farmId, string $userId): ?string {
+    $stmt = $pdo->prepare('SELECT created_by FROM farms WHERE id = ?');
+    $stmt->execute([$farmId]);
+    $row = $stmt->fetch();
+    if (!$row) return null;
+    if ($row['created_by'] === $userId) return 'owner';
+
+    $sStmt = $pdo->prepare('SELECT permission FROM farm_shares WHERE farm_id = ? AND shared_with_user_id = ?');
+    $sStmt->execute([$farmId, $userId]);
+    $perm = $sStmt->fetchColumn();
+    if ($perm === 'edit') return 'edit';
+    if ($perm === 'view') return 'view';
+    return null;
+}
+
+function require_farm_access(PDO $pdo, string $farmId, string $minLevel = 'view'): string {
+    $userId = $_SESSION['user_id'] ?? '';
+    $role = get_farm_access($pdo, $farmId, $userId);
+    if ($role === null) {
+        json_out(403, ['error' => 'You do not have access to this farm']);
+    }
+    $rank = ['view' => 1, 'edit' => 2, 'owner' => 3];
+    if (($rank[$role] ?? 0) < ($rank[$minLevel] ?? 1)) {
+        json_out(403, ['error' => 'Insufficient permissions for this farm']);
+    }
+    return $role;
 }
 
 function get_farm_bundle(PDO $pdo, string $farmId): ?array {
@@ -663,21 +712,42 @@ if ($route === 'settings') {
     }
 }
 
+// Share targets (any authenticated user can list usernames to share with)
+if ($method === 'GET' && $route === 'users/share-targets') {
+    require_login();
+    $me = $_SESSION['user_id'] ?? '';
+    $stmt = $pdo->prepare('SELECT id, username, role FROM users WHERE id != ? ORDER BY username ASC');
+    $stmt->execute([$me]);
+    json_out(200, $stmt->fetchAll());
+}
+
 // Farms
 if ($route === 'farms') {
     require_login();
+    claim_unowned_farms($pdo);
+    $uid = $_SESSION['user_id'] ?? '';
     if ($method === 'GET') {
-        $rows = $pdo->query("
+        $stmt = $pdo->prepare("
             SELECT f.*,
+                   u.username AS owner_username,
+                   CASE
+                     WHEN f.created_by = ? THEN 'owner'
+                     ELSE fs.permission
+                   END AS access_role,
                    (SELECT COUNT(*) FROM features WHERE farm_id = f.id AND feature_type = 'building') AS building_count,
                    (SELECT COUNT(*) FROM features WHERE farm_id = f.id AND feature_type = 'field') AS field_count,
                    (SELECT COUNT(*) FROM zones WHERE farm_id = f.id) AS zone_count
             FROM farms f
+            LEFT JOIN users u ON u.id = f.created_by
+            LEFT JOIN farm_shares fs ON fs.farm_id = f.id AND fs.shared_with_user_id = ?
+            WHERE f.created_by = ? OR fs.shared_with_user_id = ?
             ORDER BY f.updated_at DESC
-        ")->fetchAll();
-        json_out(200, $rows);
+        ");
+        $stmt->execute([$uid, $uid, $uid, $uid]);
+        json_out(200, $stmt->fetchAll());
     }
     if ($method === 'POST') {
+        require_farm_access($pdo, $farmId, 'edit');
         $data = read_json();
         $farmId = uuidv4();
         $ts = now_iso();
@@ -696,23 +766,29 @@ if ($route === 'farms') {
             (float)($data['center_lng'] ?? -93.6253),
             (int)($data['zoom'] ?? 16),
             $data['notes'] ?? '',
-            $_SESSION['user_id'] ?? null,
+            $uid,
             $ts,
             $ts,
         ]);
-        json_out(201, get_farm_bundle($pdo, $farmId));
+        $bundle = get_farm_bundle($pdo, $farmId);
+        $bundle['access_role'] = 'owner';
+        json_out(201, $bundle);
     }
 }
 
 if (count($parts) === 2 && $parts[0] === 'farms') {
     require_login();
+    claim_unowned_farms($pdo);
     $farmId = $parts[1];
     if ($method === 'GET') {
+        $role = require_farm_access($pdo, $farmId, 'view');
         $bundle = get_farm_bundle($pdo, $farmId);
         if (!$bundle) json_out(404, ['error' => 'Farm not found']);
+        $bundle['access_role'] = $role;
         json_out(200, $bundle);
     }
     if ($method === 'PUT') {
+        $role = require_farm_access($pdo, $farmId, 'edit');
         $data = read_json();
         $allowed = ['name', 'policy_number', 'farm_type', 'insured_name', 'address', 'center_lat', 'center_lng', 'zoom', 'notes'];
         $sets = [];
@@ -728,11 +804,45 @@ if (count($parts) === 2 && $parts[0] === 'farms') {
         $vals[] = now_iso();
         $vals[] = $farmId;
         $pdo->prepare('UPDATE farms SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
-        json_out(200, get_farm_bundle($pdo, $farmId));
+        $bundle = get_farm_bundle($pdo, $farmId);
+        $bundle['access_role'] = $role;
+        json_out(200, $bundle);
     }
     if ($method === 'DELETE') {
+        require_farm_access($pdo, $farmId, 'owner');
         $pdo->prepare('DELETE FROM farms WHERE id = ?')->execute([$farmId]);
         json_out(200, ['deleted' => $farmId]);
+    }
+}
+
+// Farm Shares: GET/POST /api/farms/<id>/shares, DELETE /api/farms/<id>/shares/<shareId>
+if (count($parts) >= 3 && $parts[0] === 'farms' && $parts[2] === 'shares') {
+    require_login();
+    $farmId = $parts[1];
+    require_farm_access($pdo, $farmId, 'owner');
+
+    if (count($parts) === 3 && $method === 'GET') {
+        $stmt = $pdo->prepare('SELECT fs.id, fs.farm_id, fs.shared_with_user_id, fs.permission, fs.created_at, u.username FROM farm_shares fs JOIN users u ON u.id = fs.shared_with_user_id WHERE fs.farm_id = ? ORDER BY fs.created_at DESC');
+        $stmt->execute([$farmId]);
+        json_out(200, $stmt->fetchAll());
+    }
+    if (count($parts) === 3 && $method === 'POST') {
+        $data = read_json();
+        $targetUserId = (string)($data['user_id'] ?? '');
+        $perm = ($data['permission'] ?? 'view') === 'edit' ? 'edit' : 'view';
+        if ($targetUserId === '' || $targetUserId === ($_SESSION['user_id'] ?? '')) {
+            json_out(400, ['error' => 'Select another user to share with']);
+        }
+        $shareId = uuidv4();
+        $pdo->prepare('INSERT INTO farm_shares (id, farm_id, shared_with_user_id, permission, created_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE permission = VALUES(permission)')
+            ->execute([$shareId, $farmId, $targetUserId, $perm, now_iso()]);
+        log_audit($pdo, $farmId, "Shared farm ($perm) with user");
+        json_out(201, ['ok' => true]);
+    }
+    if (count($parts) === 4 && $method === 'DELETE') {
+        $pdo->prepare('DELETE FROM farm_shares WHERE id = ? AND farm_id = ?')->execute([$parts[3], $farmId]);
+        log_audit($pdo, $farmId, 'Revoked farm share');
+        json_out(200, ['deleted' => $parts[3]]);
     }
 }
 
@@ -740,6 +850,7 @@ if (count($parts) === 2 && $parts[0] === 'farms') {
 if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'zones') {
     require_login();
     $farmId = $parts[1];
+    require_farm_access($pdo, $farmId, 'edit');
     $data = read_json();
     $zoneId = uuidv4();
     $ts = now_iso();
@@ -778,6 +889,11 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
 if (count($parts) === 2 && $parts[0] === 'zones') {
     require_login();
     $zoneId = $parts[1];
+    $zCheck = $pdo->prepare('SELECT farm_id FROM zones WHERE id = ?');
+    $zCheck->execute([$zoneId]);
+    $zFarmId = $zCheck->fetchColumn();
+    if (!$zFarmId) json_out(404, ['error' => 'Zone not found']);
+    require_farm_access($pdo, $zFarmId, 'edit');
     if ($method === 'PUT') {
         $data = read_json();
         $allowed = ['name', 'zone_type', 'risk_tier', 'color', 'fill_opacity', 'visible', 'coverage_limit', 'deductible', 'notes', 'geojson', 'area_sqm', 'perimeter_m'];
@@ -812,6 +928,7 @@ if (count($parts) === 2 && $parts[0] === 'zones') {
 if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'features') {
     require_login();
     $farmId = $parts[1];
+    require_farm_access($pdo, $farmId, 'edit');
     $data = read_json();
     $featId = uuidv4();
     $ts = now_iso();
@@ -853,6 +970,11 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
 if (count($parts) === 2 && $parts[0] === 'features') {
     require_login();
     $featId = $parts[1];
+    $fCheck = $pdo->prepare('SELECT farm_id FROM features WHERE id = ?');
+    $fCheck->execute([$featId]);
+    $fFarmId = $fCheck->fetchColumn();
+    if (!$fFarmId) json_out(404, ['error' => 'Feature not found']);
+    require_farm_access($pdo, $fFarmId, 'edit');
     if ($method === 'PUT') {
         $data = read_json();
         $allowed = ['zone_id', 'feature_type', 'name', 'subtype', 'insured_value', 'construction_type', 'roof_type', 'year_built', 'irrigation', 'capacity', 'silo_height', 'notes', 'color', 'geojson', 'area_sqm', 'perimeter_m'];
@@ -893,6 +1015,7 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'photos') {
     require_login();
     $farmId = $parts[1];
     if ($method === 'GET') {
+        require_farm_access($pdo, $farmId, 'view');
         $featureId = $_GET['feature_id'] ?? '';
         $zoneId = $_GET['zone_id'] ?? '';
         if ($featureId !== '') {
@@ -908,6 +1031,7 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'photos') {
         json_out(200, $stmt->fetchAll());
     }
     if ($method === 'POST') {
+        require_farm_access($pdo, $farmId, 'edit');
         $data = read_json();
         if (empty($data['data_url'])) json_out(400, ['error' => 'Missing image data']);
         $photoId = uuidv4();
@@ -933,6 +1057,11 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'photos') {
 // DELETE /api/photos/<id>
 if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'photos') {
     require_login();
+    $pCheck = $pdo->prepare('SELECT farm_id FROM photos WHERE id = ?');
+    $pCheck->execute([$parts[1]]);
+    $pFarmId = $pCheck->fetchColumn();
+    if (!$pFarmId) json_out(404, ['error' => 'Photo not found']);
+    require_farm_access($pdo, $pFarmId, 'edit');
     $pdo->prepare('DELETE FROM photos WHERE id = ?')->execute([$parts[1]]);
     json_out(200, ['deleted' => $parts[1]]);
 }
@@ -942,6 +1071,7 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'snapshots') {
     require_login();
     $farmId = $parts[1];
     if ($method === 'GET') {
+        require_farm_access($pdo, $farmId, 'view');
         $stmt = $pdo->prepare('SELECT id, farm_id, label, created_by_name, bundle_json, created_at FROM snapshots WHERE farm_id = ? ORDER BY created_at DESC');
         $stmt->execute([$farmId]);
         $rows = $stmt->fetchAll();
@@ -952,6 +1082,7 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'snapshots') {
         json_out(200, $rows);
     }
     if ($method === 'POST') {
+        require_farm_access($pdo, $farmId, 'edit');
         $data = read_json();
         $label = trim((string)($data['label'] ?? ''));
         if ($label === '') $label = 'Snapshot ' . substr(now_iso(), 0, 10);
@@ -970,6 +1101,11 @@ if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'snapshots') {
 // DELETE /api/snapshots/<id>
 if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'snapshots') {
     require_login();
+    $sCheck = $pdo->prepare('SELECT farm_id FROM snapshots WHERE id = ?');
+    $sCheck->execute([$parts[1]]);
+    $sFarmId = $sCheck->fetchColumn();
+    if (!$sFarmId) json_out(404, ['error' => 'Snapshot not found']);
+    require_farm_access($pdo, $sFarmId, 'edit');
     $pdo->prepare('DELETE FROM snapshots WHERE id = ?')->execute([$parts[1]]);
     json_out(200, ['deleted' => $parts[1]]);
 }
@@ -977,6 +1113,7 @@ if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'snapshots') {
 // Audit: GET /api/farms/<id>/audit
 if ($method === 'GET' && count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'audit') {
     require_login();
+    require_farm_access($pdo, $parts[1], 'view');
     $stmt = $pdo->prepare('SELECT * FROM audit_logs WHERE farm_id = ? ORDER BY created_at DESC LIMIT 100');
     $stmt->execute([$parts[1]]);
     json_out(200, $stmt->fetchAll());

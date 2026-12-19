@@ -206,6 +206,25 @@ def init_db():
             FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
         ){engine_suffix}
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            ip VARCHAR(64) PRIMARY KEY,
+            attempts INT NOT NULL DEFAULT 0,
+            locked_until INT NOT NULL DEFAULT 0
+        ){engine_suffix}
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS farm_shares (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            shared_with_user_id VARCHAR(36) NOT NULL,
+            permission VARCHAR(16) NOT NULL DEFAULT 'view',
+            created_at VARCHAR(64) NOT NULL,
+            UNIQUE (farm_id, shared_with_user_id),
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE,
+            FOREIGN KEY (shared_with_user_id) REFERENCES users(id) ON DELETE CASCADE
+        ){engine_suffix}
+        """,
     ]
 
     for stmt in statements:
