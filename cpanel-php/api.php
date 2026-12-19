@@ -130,6 +130,7 @@ function init_schema(PDO $pdo): void {
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS farms (
             id VARCHAR(36) PRIMARY KEY,
+            work_order_id VARCHAR(64) DEFAULT '',
             name VARCHAR(255) NOT NULL,
             policy_number VARCHAR(128) DEFAULT '',
             farm_type VARCHAR(128) DEFAULT 'Row Crop',
@@ -271,6 +272,11 @@ function init_schema(PDO $pdo): void {
             // Column already exists
         }
     }
+    try {
+        $pdo->exec("ALTER TABLE farms ADD COLUMN work_order_id VARCHAR(64) DEFAULT ''");
+    } catch (Throwable $e) {
+        // Column already exists
+    }
 
     $defaults = [
         'units' => 'both',
@@ -410,10 +416,27 @@ function totp_uri(string $username, string $secret): string {
 }
 
 // --- Per-User Farm Access & Sharing Helpers ---
+function generate_work_order_id(PDO $pdo): string {
+    $yr = gmdate('Y');
+    $cnt = (int)$pdo->query('SELECT COUNT(*) FROM farms')->fetchColumn();
+    for ($i = 1; $i <= 9999; $i++) {
+        $candidate = sprintf('WO-%s-%04d', $yr, $cnt + $i);
+        $chk = $pdo->prepare('SELECT id FROM farms WHERE work_order_id = ?');
+        $chk->execute([$candidate]);
+        if (!$chk->fetch()) return $candidate;
+    }
+    return 'WO-' . $yr . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+}
+
 function claim_unowned_farms(PDO $pdo): void {
     $adminId = $pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1")->fetchColumn();
     if ($adminId) {
         $pdo->prepare("UPDATE farms SET created_by = ? WHERE created_by IS NULL OR created_by = ''")->execute([$adminId]);
+    }
+    $missing = $pdo->query("SELECT id FROM farms WHERE work_order_id IS NULL OR work_order_id = ''")->fetchAll();
+    foreach ($missing as $m) {
+        $wo = generate_work_order_id($pdo);
+        $pdo->prepare('UPDATE farms SET work_order_id = ? WHERE id = ?')->execute([$wo, $m['id']]);
     }
 }
 
@@ -747,16 +770,18 @@ if ($route === 'farms') {
         json_out(200, $stmt->fetchAll());
     }
     if ($method === 'POST') {
-        require_farm_access($pdo, $farmId, 'edit');
         $data = read_json();
         $farmId = uuidv4();
+        $woId = trim((string)($data['work_order_id'] ?? ''));
+        if ($woId === '') $woId = generate_work_order_id($pdo);
         $ts = now_iso();
         $pdo->prepare("
-            INSERT INTO farms (id, name, policy_number, farm_type, insured_name, address,
+            INSERT INTO farms (id, work_order_id, name, policy_number, farm_type, insured_name, address,
                                center_lat, center_lng, zoom, notes, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ")->execute([
             $farmId,
+            $woId,
             $data['name'] ?? 'Untitled Farm',
             $data['policy_number'] ?? '',
             $data['farm_type'] ?? 'Row Crop',
@@ -790,7 +815,7 @@ if (count($parts) === 2 && $parts[0] === 'farms') {
     if ($method === 'PUT') {
         $role = require_farm_access($pdo, $farmId, 'edit');
         $data = read_json();
-        $allowed = ['name', 'policy_number', 'farm_type', 'insured_name', 'address', 'center_lat', 'center_lng', 'zoom', 'notes'];
+        $allowed = ['work_order_id', 'name', 'policy_number', 'farm_type', 'insured_name', 'address', 'center_lat', 'center_lng', 'zoom', 'notes'];
         $sets = [];
         $vals = [];
         foreach ($allowed as $k) {

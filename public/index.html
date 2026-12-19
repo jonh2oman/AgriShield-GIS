@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -88,29 +88,33 @@
             </div>
           </div>
           <form id="farm-form" class="form-grid">
-            <label>
-              <span>Farm Name</span>
-              <input type="text" id="farm-name" required />
-            </label>
             <div class="form-row-2">
               <label>
-                <span>Farm Type</span>
-                <select id="farm-type">
-                  <option value="Row Crop">Row Crop</option>
-                  <option value="Dairy">Dairy</option>
-                  <option value="Poultry">Poultry</option>
-                  <option value="Livestock / Ranch">Livestock / Ranch</option>
-                  <option value="Orchard / Vineyard">Orchard / Vineyard</option>
-                  <option value="Greenhouse / Nursery">Greenhouse / Nursery</option>
-                  <option value="Timber / Forestry">Timber / Forestry</option>
-                  <option value="Mixed / Other">Mixed / Other</option>
-                </select>
+                <span>Work Order ID</span>
+                <input type="text" id="farm-work-order" placeholder="WO-2026-0001" />
               </label>
               <label>
                 <span>Policy / Account #</span>
                 <input type="text" id="farm-policy" placeholder="AG-2026-..." />
               </label>
             </div>
+            <label>
+              <span>Farm Name</span>
+              <input type="text" id="farm-name" required />
+            </label>
+            <label>
+              <span>Farm Type</span>
+              <select id="farm-type">
+                <option value="Row Crop">Row Crop</option>
+                <option value="Dairy">Dairy</option>
+                <option value="Poultry">Poultry</option>
+                <option value="Livestock / Ranch">Livestock / Ranch</option>
+                <option value="Orchard / Vineyard">Orchard / Vineyard</option>
+                <option value="Greenhouse / Nursery">Greenhouse / Nursery</option>
+                <option value="Timber / Forestry">Timber / Forestry</option>
+                <option value="Mixed / Other">Mixed / Other</option>
+              </select>
+            </label>
             <label>
               <span>Insured / Owner Name</span>
               <input type="text" id="farm-insured" placeholder="Owner or LLC name" />
@@ -458,6 +462,10 @@
       </div>
       <form id="new-farm-form" class="modal-body form-grid">
         <label>
+          <span>Work Order ID (leave blank to auto-generate)</span>
+          <input type="text" id="nf-work-order" placeholder="Auto: WO-2026-0001" />
+        </label>
+        <label>
           <span>Farm Name</span>
           <input type="text" id="nf-name" required placeholder="e.g. Oakridge Dairy &amp; Cropland" />
         </label>
@@ -699,6 +707,6 @@
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
-  <script src="/app.js?v=11"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>

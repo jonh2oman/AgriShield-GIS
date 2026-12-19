@@ -107,6 +107,7 @@ def init_db():
         f"""
         CREATE TABLE IF NOT EXISTS farms (
             id VARCHAR(36) PRIMARY KEY,
+            work_order_id VARCHAR(64) DEFAULT '',
             name VARCHAR(255) NOT NULL,
             policy_number VARCHAR(128) DEFAULT '',
             farm_type VARCHAR(128) DEFAULT 'Row Crop',
@@ -241,6 +242,10 @@ def init_db():
             conn.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
         except Exception:
             pass
+    try:
+        conn.execute("ALTER TABLE farms ADD COLUMN work_order_id VARCHAR(64) DEFAULT ''")
+    except Exception:
+        pass
 
     defaults = {
         "units": "both",

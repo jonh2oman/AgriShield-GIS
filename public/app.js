@@ -1334,7 +1334,8 @@
         f.access_role && f.access_role !== 'owner'
           ? ` [Shared · ${f.access_role === 'edit' ? 'Edit' : 'View'}]`
           : '';
-      opt.textContent = `${f.name} (${f.farm_type})${roleTag}`;
+      const woPrefix = f.work_order_id ? `${f.work_order_id} · ` : '';
+      opt.textContent = `${woPrefix}${f.name} (${f.farm_type})${roleTag}`;
       sel.appendChild(opt);
     }
     const targetId = selectId || (state.farms[0] && state.farms[0].id);
@@ -1363,6 +1364,7 @@
     document.getElementById('draw-toolbar').classList.toggle('hidden', !canEdit);
     document.querySelector('#farm-form button[type="submit"]').disabled = !canEdit;
 
+    document.getElementById('farm-work-order').value = f.work_order_id || '';
     document.getElementById('farm-name').value = f.name || '';
     const farmTypeEl = document.getElementById('farm-type');
     populateSelectElement(farmTypeEl, 'farm_type', f.farm_type || 'Row Crop');
@@ -1678,6 +1680,7 @@
         <div>
           <h1>${escapeHtml(f.name)} — Underwriting GIS Report</h1>
           <div class="report-meta">
+            <strong>Work Order ID:</strong> ${escapeHtml(f.work_order_id || 'N/A')} &nbsp;|&nbsp;
             <strong>Farm Type:</strong> ${escapeHtml(f.farm_type)} &nbsp;|&nbsp;
             <strong>Policy #:</strong> ${escapeHtml(f.policy_number || 'N/A')} &nbsp;|&nbsp;
             <strong>Insured:</strong> ${escapeHtml(f.insured_name || 'N/A')} &nbsp;|&nbsp;
@@ -1893,6 +1896,7 @@
       const updated = await api(`/api/farms/${state.currentFarm.id}`, {
         method: 'PUT',
         body: JSON.stringify({
+          work_order_id: document.getElementById('farm-work-order').value.trim(),
           name: document.getElementById('farm-name').value,
           farm_type: document.getElementById('farm-type').value,
           policy_number: document.getElementById('farm-policy').value,
@@ -2096,6 +2100,7 @@
       const created = await api('/api/farms', {
         method: 'POST',
         body: JSON.stringify({
+          work_order_id: document.getElementById('nf-work-order').value.trim(),
           name: document.getElementById('nf-name').value,
           farm_type: document.getElementById('nf-type').value,
           policy_number: document.getElementById('nf-policy').value,
@@ -2545,6 +2550,7 @@
         byFarmType.set(ft, cur);
 
         farmRows.push([
+          b.work_order_id || '-',
           b.name,
           ft,
           b.policy_number || '-',
@@ -2577,7 +2583,7 @@
           },
           {
             heading: 'All Farms Schedule',
-            headers: ['Farm Name', 'Type', 'Policy #', 'Insured', 'Structures', 'Struct. Area', 'Fields', 'Field Area', 'Zones', 'Insured Value'],
+            headers: ['Work Order ID', 'Farm Name', 'Type', 'Policy #', 'Insured', 'Structures', 'Struct. Area', 'Fields', 'Field Area', 'Zones', 'Insured Value'],
             rows: farmRows,
           },
         ],
@@ -2804,7 +2810,7 @@
 
     return {
       title: `${f.name} — Executive Underwriting Summary`,
-      subtitle: `Farm Type: ${f.farm_type} · Policy #${f.policy_number || 'N/A'} · Insured: ${f.insured_name || 'N/A'} · ${f.address || ''}`,
+      subtitle: `Work Order: ${f.work_order_id || 'N/A'} · Farm Type: ${f.farm_type} · Policy #${f.policy_number || 'N/A'} · Insured: ${f.insured_name || 'N/A'} · ${f.address || ''}`,
       kpis: [
         { label: 'Total Insured Value', val: formatCurrency(totalVal), sub: `${structures.length} structures · ${fields.length} fields` },
         { label: 'Buildings & Silos', val: formatArea(structSqm, true), sub: formatCurrency(structures.reduce((s, x) => s + (Number(x.insured_value) || 0), 0)) },

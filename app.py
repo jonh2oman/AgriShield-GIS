@@ -400,14 +400,20 @@ def create_farm():
     farm_id = str(uuid.uuid4())
     ts = db.now_iso()
     conn = db.get_conn()
+    wo_id = (data.get("work_order_id") or "").strip()
+    if not wo_id:
+        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM farms").fetchone()
+        cnt = cnt_row["cnt"] if isinstance(cnt_row, dict) else cnt_row[0]
+        wo_id = f"WO-{ts[:4]}-{cnt + 1:04d}"
     conn.execute(
         """
-        INSERT INTO farms (id, name, policy_number, farm_type, insured_name, address,
+        INSERT INTO farms (id, work_order_id, name, policy_number, farm_type, insured_name, address,
                            center_lat, center_lng, zoom, notes, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             farm_id,
+            wo_id,
             data.get("name", "Untitled Farm"),
             data.get("policy_number", ""),
             data.get("farm_type", "Row Crop"),
@@ -432,6 +438,7 @@ def create_farm():
 def update_farm(farm_id):
     data = request.get_json(silent=True) or {}
     allowed = [
+        "work_order_id",
         "name",
         "policy_number",
         "farm_type",
@@ -515,6 +522,7 @@ def create_zone(farm_id):
 def update_zone(zone_id):
     data = request.get_json(silent=True) or {}
     allowed = [
+        "work_order_id",
         "name",
         "zone_type",
         "risk_tier",
