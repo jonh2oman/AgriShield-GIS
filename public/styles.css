@@ -129,17 +129,64 @@ html, body {
 
 .sidebar {
   width: 310px;
+  min-width: 310px;
   background: var(--surface);
   border-right: 1px solid var(--border);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+  transition: width 0.2s ease, min-width 0.2s ease, opacity 0.15s ease;
 }
 
 .right-sidebar {
   width: 330px;
+  min-width: 330px;
   border-right: none;
   border-left: 1px solid var(--border);
+}
+
+.sidebar.collapsed {
+  width: 0 !important;
+  min-width: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar-toggle-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 820;
+  width: 22px;
+  height: 48px;
+  background: rgba(17, 24, 39, 0.92);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.sidebar-toggle-btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.sidebar-toggle-left {
+  left: 0;
+  border-left: none;
+  border-radius: 0 8px 8px 0;
+}
+
+.sidebar-toggle-right {
+  right: 0;
+  border-right: none;
+  border-radius: 8px 0 0 8px;
 }
 
 .panel-section {
@@ -269,6 +316,7 @@ input:focus, select:focus, textarea:focus {
   top: 12px;
   left: 54px;
   z-index: 800;
+  max-width: calc(100% - 70px);
   background: rgba(17, 24, 39, 0.94);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border);
@@ -276,8 +324,31 @@ input:focus, select:focus, textarea:focus {
   padding: 5px 8px;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.draw-drag-handle {
+  cursor: grab;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  user-select: none;
+}
+
+.draw-drag-handle:active { cursor: grabbing; }
+
+.draw-toolbar-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.draw-toolbar.collapsed .draw-toolbar-items {
+  display: none;
 }
 
 .toolbar-label {

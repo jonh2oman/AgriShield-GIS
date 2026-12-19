@@ -14,7 +14,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -160,41 +160,49 @@
       </aside>
 
       <!-- Center Map Viewport -->
-      <main class="map-container">
-        <!-- Drawing Toolbar -->
-        <div class="draw-toolbar">
-          <span class="toolbar-label">Draw:</span>
-          <button type="button" class="draw-btn" data-draw="building" title="Draw Building Polygon">
-            <span class="dot dot-building"></span> Building
-          </button>
-          <button type="button" class="draw-btn" data-draw="silo" title="Draw Circular Silo / Grain Bin">
-            <span class="dot dot-silo"></span> Silo / Bin
-          </button>
-          <button type="button" class="draw-btn" data-draw="field" title="Draw Field / Parcel Polygon">
-            <span class="dot dot-field"></span> Field
-          </button>
-          <button type="button" class="draw-btn" data-draw="zone" title="Draw Underwriting Zone Border">
-            <span class="dot dot-zone"></span> Underwriting Zone
-          </button>
-          <button type="button" class="draw-btn" data-draw="boundary" title="Draw Farm Property Border">
-            <span class="dot dot-boundary"></span> Property Border
-          </button>
-          <button type="button" class="draw-btn" data-draw="measure" title="Measure distance between structures">
-            <span class="dot dot-measure"></span> Measure Line
-          </button>
-          <button type="button" class="draw-btn" data-draw="hazard" title="Place Hazard Marker with Exposure Buffer Ring">
-            <span class="dot dot-hazard"></span> Hazard / Buffer
-          </button>
-          <button type="button" class="draw-btn" data-draw="pin" title="Place Site Access, Utility, or Water Pin">
-            <span class="dot dot-pin"></span> Site Pin
-          </button>
-          <div class="toolbar-sep"></div>
-          <button type="button" id="btn-edit-mode" class="draw-btn" title="Edit existing polygon vertices">
-            Edit Shapes
-          </button>
-          <button type="button" id="btn-cancel-draw" class="draw-btn hidden">
-            Cancel
-          </button>
+      <main class="map-container" id="map-container">
+        <!-- Sidebar Collapse / Expand Edge Toggles -->
+        <button type="button" id="btn-toggle-left" class="sidebar-toggle-btn sidebar-toggle-left" title="Toggle Farm Sidebar">◀</button>
+        <button type="button" id="btn-toggle-right" class="sidebar-toggle-btn sidebar-toggle-right" title="Toggle Layers Sidebar">▶</button>
+
+        <!-- Movable & Collapsible Drawing Toolbar -->
+        <div class="draw-toolbar" id="draw-toolbar">
+          <span class="draw-drag-handle" id="draw-drag-handle" title="Drag to move toolbar">⋮⋮</span>
+          <span class="toolbar-label">Draw</span>
+          <button type="button" id="btn-toggle-draw" class="btn btn-ghost btn-xs" title="Collapse/Expand Draw Tools">▾</button>
+          <div class="draw-toolbar-items" id="draw-toolbar-items">
+            <button type="button" class="draw-btn" data-draw="building" title="Draw Building Polygon">
+              <span class="dot dot-building"></span> Building
+            </button>
+            <button type="button" class="draw-btn" data-draw="silo" title="Draw Circular Silo / Grain Bin">
+              <span class="dot dot-silo"></span> Silo / Bin
+            </button>
+            <button type="button" class="draw-btn" data-draw="field" title="Draw Field / Parcel Polygon">
+              <span class="dot dot-field"></span> Field
+            </button>
+            <button type="button" class="draw-btn" data-draw="zone" title="Draw Underwriting Zone Border">
+              <span class="dot dot-zone"></span> Zone
+            </button>
+            <button type="button" class="draw-btn" data-draw="boundary" title="Draw Farm Property Border">
+              <span class="dot dot-boundary"></span> Border
+            </button>
+            <button type="button" class="draw-btn" data-draw="measure" title="Measure distance between structures">
+              <span class="dot dot-measure"></span> Measure
+            </button>
+            <button type="button" class="draw-btn" data-draw="hazard" title="Place Hazard Marker with Exposure Buffer Ring">
+              <span class="dot dot-hazard"></span> Hazard
+            </button>
+            <button type="button" class="draw-btn" data-draw="pin" title="Place Site Access, Utility, or Water Pin">
+              <span class="dot dot-pin"></span> Pin
+            </button>
+            <div class="toolbar-sep"></div>
+            <button type="button" id="btn-edit-mode" class="draw-btn" title="Edit existing polygon vertices">
+              Edit
+            </button>
+            <button type="button" id="btn-cancel-draw" class="draw-btn hidden">
+              Cancel
+            </button>
+          </div>
         </div>
 
         <!-- Live Drawing Measurement Pill -->
@@ -575,6 +583,6 @@
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>

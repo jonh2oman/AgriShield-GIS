@@ -2084,6 +2084,54 @@
     });
     document.getElementById('btn-edit-mode').addEventListener('click', () => toggleEditMode());
 
+    // Collapsible Sidebars
+    const leftSb = document.querySelector('.left-sidebar');
+    const rightSb = document.querySelector('.right-sidebar');
+    const btnLeft = document.getElementById('btn-toggle-left');
+    const btnRight = document.getElementById('btn-toggle-right');
+
+    btnLeft.addEventListener('click', () => {
+      const collapsed = leftSb.classList.toggle('collapsed');
+      btnLeft.textContent = collapsed ? '▶' : '◀';
+      setTimeout(() => map && map.invalidateSize(), 220);
+    });
+    btnRight.addEventListener('click', () => {
+      const collapsed = rightSb.classList.toggle('collapsed');
+      btnRight.textContent = collapsed ? '◀' : '▶';
+      setTimeout(() => map && map.invalidateSize(), 220);
+    });
+
+    // Collapsible & Movable Draw Toolbar
+    const drawBar = document.getElementById('draw-toolbar');
+    const btnToggleDraw = document.getElementById('btn-toggle-draw');
+    btnToggleDraw.addEventListener('click', () => {
+      const collapsed = drawBar.classList.toggle('collapsed');
+      btnToggleDraw.textContent = collapsed ? '▸' : '▾';
+    });
+
+    const dragHandle = document.getElementById('draw-drag-handle');
+    let dragState = null;
+    dragHandle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const mapRect = document.getElementById('map-container').getBoundingClientRect();
+      const barRect = drawBar.getBoundingClientRect();
+      dragState = {
+        offsetX: e.clientX - barRect.left,
+        offsetY: e.clientY - barRect.top,
+        mapRect,
+      };
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragState) return;
+      const x = Math.max(8, Math.min(dragState.mapRect.width - 80, e.clientX - dragState.mapRect.left - dragState.offsetX));
+      const y = Math.max(8, Math.min(dragState.mapRect.height - 44, e.clientY - dragState.mapRect.top - dragState.offsetY));
+      drawBar.style.left = `${x}px`;
+      drawBar.style.top = `${y}px`;
+    });
+    window.addEventListener('mouseup', () => {
+      dragState = null;
+    });
+
     // Base Layer & Layer Toggles
     document.getElementById('base-layer-select').addEventListener('change', async (e) => {
       setBaseLayer(e.target.value);
