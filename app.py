@@ -643,8 +643,8 @@ def create_feature(farm_id):
         """
         INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype,
                               insured_value, construction_type, roof_type, year_built,
-                              irrigation, capacity, silo_height, notes, color, geojson, area_sqm, perimeter_m, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              irrigation, capacity, silo_height, metadata_json, notes, color, geojson, area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             feat_id,
@@ -660,6 +660,7 @@ def create_feature(farm_id):
             data.get("irrigation", ""),
             data.get("capacity", ""),
             data.get("silo_height", ""),
+            json.dumps(data.get("metadata") or {}),
             data.get("notes", ""),
             data.get("color", "#3b82f6"),
             json.dumps(data["geojson"]),
@@ -674,6 +675,7 @@ def create_feature(farm_id):
     row = dict(conn.execute("SELECT * FROM features WHERE id = ?", (feat_id,)).fetchone())
     conn.close()
     row["geojson"] = json.loads(row["geojson"])
+    row["metadata"] = json.loads(row["metadata_json"]) if row.get("metadata_json") else {}
     return jsonify(row), 201
 
 
@@ -693,6 +695,7 @@ def update_feature(feat_id):
         "irrigation",
         "capacity",
         "silo_height",
+        "metadata",
         "notes",
         "color",
         "geojson",
@@ -706,6 +709,8 @@ def update_feature(feat_id):
                 updates[k] = json.dumps(data[k])
             elif k == "zone_id" and not data[k]:
                 updates[k] = None
+            elif k == "metadata":
+                updates["metadata_json"] = json.dumps(data[k] or {})
             else:
                 updates[k] = data[k]
     if not updates:
@@ -724,6 +729,7 @@ def update_feature(feat_id):
     conn.commit()
     conn.close()
     row["geojson"] = json.loads(row["geojson"])
+    row["metadata"] = json.loads(row["metadata_json"]) if row.get("metadata_json") else {}
     return jsonify(row)
 
 

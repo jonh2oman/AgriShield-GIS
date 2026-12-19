@@ -21,6 +21,7 @@
       custom_zone_types: '',
       custom_hazard_types: '',
       custom_pin_types: '',
+      custom_heat_sources: '',
     },
     activeDrawMode: null,
     editMode: false,
@@ -59,7 +60,19 @@
   // --- Custom Dropdown Categories ---
   const DEFAULT_LISTS = {
     farm_type: ['Row Crop', 'Dairy', 'Poultry', 'Livestock / Ranch', 'Orchard / Vineyard', 'Greenhouse / Nursery', 'Timber / Forestry', 'Mixed / Other'],
-    building: ['Barn', 'Machine Shed', 'Silo / Grain Bin', 'Farmhouse', 'Milking Parlor', 'Poultry House', 'Greenhouse', 'Storage / Warehouse', 'Other'],
+    building: ['Barn', 'Poultry Barn', 'Machine Shed', 'Silo / Grain Bin', 'Farmhouse', 'Milking Parlor', 'Poultry House', 'Greenhouse', 'Storage / Warehouse', 'Other'],
+    heat_source: [
+      'None / Unheated',
+      'Natural Gas / Propane Forced Air',
+      'Radiant Tube Heaters',
+      'Electric Baseboard / Forced Air',
+      'Hydronic / Hot Water Boiler',
+      'Wood / Biomass Stove or Boiler',
+      'Oil / Kerosene Furnace',
+      'Waste Oil Heater',
+      'Heat Pump / Geothermal',
+      'Other',
+    ],
     silo: ['Grain Bin', 'Tower Silo', 'Bunker / Trench', 'Feed Tank', 'Liquid / Slurry Tank', 'Other'],
     field: ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other'],
     zone: ['Primary Coverage', 'High Risk / Flood', 'Wildfire Buffer', 'Exclusion / Uninsured', 'Chemical / Drift Buffer', 'Custom'],
@@ -118,6 +131,7 @@
     zone: 'custom_zone_types',
     hazard: 'custom_hazard_types',
     pin: 'custom_pin_types',
+    heat_source: 'custom_heat_sources',
   };
 
   function getCustomItems(listKey) {
@@ -172,11 +186,12 @@
     selectEl.dataset.prevValue = val;
   }
 
-  function attachCustomSelectHandler(selectEl, listKey) {
+  function attachCustomSelectHandler(selectEl, listKey, onChangeCb = null) {
     if (!selectEl) return;
     selectEl.onchange = async () => {
       if (selectEl.value !== '__add_custom__') {
         selectEl.dataset.prevValue = selectEl.value;
+        if (onChangeCb) onChangeCb(selectEl.value);
         return;
       }
       const label = prompt('Enter new custom type name:');
@@ -188,6 +203,7 @@
       populateSelectElement(selectEl, listKey, added);
       selectEl.value = added;
       selectEl.dataset.prevValue = added;
+      if (onChangeCb) onChangeCb(added);
     };
   }
 
@@ -1170,13 +1186,47 @@
         }
         ${
           isBldg
-            ? `
+            ? (() => {
+                const m = f.metadata || {};
+                const subLower = (f.subtype || '').toLowerCase();
+                const showBarn = subLower.includes('barn') || subLower.includes('poultry');
+                const showPoultry = subLower.includes('poultry');
+                return `
           <div class="form-row-2">
             <label><span>Construction</span><input type="text" id="ins-const" value="${escapeAttr(f.construction_type || '')}" placeholder="Steel, Wood, Masonry" /></label>
             <label><span>Roof Type</span><input type="text" id="ins-roof" value="${escapeAttr(f.roof_type || '')}" placeholder="Metal, Shingle" /></label>
           </div>
-          <label><span>Year Built</span><input type="text" id="ins-year" value="${escapeAttr(f.year_built || '')}" placeholder="e.g. 2016" /></label>
-        `
+          <div class="form-row-2">
+            <label><span>Year Built</span><input type="text" id="ins-year" value="${escapeAttr(f.year_built || '')}" placeholder="e.g. 2016" /></label>
+            <label><span>Heat Source</span>
+              <select id="ins-heat-source">
+                ${renderSelectOptionsHtml('heat_source', m.heat_source || 'None / Unheated')}
+              </select>
+            </label>
+          </div>
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-top:4px">Year of Updates</div>
+          <div class="form-row-2" style="grid-template-columns:1fr 1fr 1fr">
+            <label><span>Roof</span><input type="text" id="ins-upd-roof" value="${escapeAttr(m.roof_updated_year || '')}" placeholder="Year" /></label>
+            <label><span>Electrical</span><input type="text" id="ins-upd-elec" value="${escapeAttr(m.electrical_updated_year || '')}" placeholder="Year" /></label>
+            <label><span>Plumbing</span><input type="text" id="ins-upd-plumb" value="${escapeAttr(m.plumbing_updated_year || '')}" placeholder="Year" /></label>
+          </div>
+          <div id="ins-barn-vent-wrap" class="${showBarn ? '' : 'hidden'}" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px;display:flex;flex-direction:column;gap:6px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#93c5fd">Barn Ventilation &amp; Airflow</div>
+            <div class="form-row-2">
+              <label><span>Air Inlets (#)</span><input type="number" id="ins-inlet-count" min="0" value="${escapeAttr(m.inlet_count || '')}" placeholder="e.g. 24" /></label>
+              <label><span>Inlet Size</span><input type="text" id="ins-inlet-size" value="${escapeAttr(m.inlet_size || '')}" placeholder='e.g. 12" x 24"' /></label>
+            </div>
+            <div class="form-row-2">
+              <label><span>Airflow Fans (#)</span><input type="number" id="ins-fan-count" min="0" value="${escapeAttr(m.fan_count || '')}" placeholder="e.g. 8" /></label>
+              <label><span>Fan Size</span><input type="text" id="ins-fan-size" value="${escapeAttr(m.fan_size || '')}" placeholder='e.g. 36" / 48"' /></label>
+            </div>
+            <label><span>Airflow Capacity (CFM)</span><input type="text" id="ins-airflow-cfm" value="${escapeAttr(m.airflow_cfm || '')}" placeholder="e.g. 85,000 CFM" /></label>
+          </div>
+          <div id="ins-poultry-wrap" class="${showPoultry ? '' : 'hidden'}">
+            <label><span>Flock Size</span><input type="text" id="ins-flock-size" value="${escapeAttr(m.flock_size || '')}" placeholder="e.g. 25,000 birds" /></label>
+          </div>
+        `;
+              })()
             : isSilo
             ? `
           <div class="form-row-2">
@@ -1212,7 +1262,16 @@
         </div>
       `;
       if (listKeyForSubtype) {
-        attachCustomSelectHandler(document.getElementById('ins-subtype'), listKeyForSubtype);
+        const subEl = document.getElementById('ins-subtype');
+        attachCustomSelectHandler(subEl, listKeyForSubtype, () => {
+          if (!isBldg) return;
+          const v = (subEl.value || '').toLowerCase();
+          document.getElementById('ins-barn-vent-wrap')?.classList.toggle('hidden', !(v.includes('barn') || v.includes('poultry')));
+          document.getElementById('ins-poultry-wrap')?.classList.toggle('hidden', !v.includes('poultry'));
+        });
+      }
+      if (isBldg) {
+        attachCustomSelectHandler(document.getElementById('ins-heat-source'), 'heat_source');
       }
       document.getElementById('btn-expand-notes').onclick = () => openNotesModal(f.id);
       form.onsubmit = async (ev) => {
@@ -1239,6 +1298,19 @@
           payload.construction_type = document.getElementById('ins-const').value;
           payload.roof_type = document.getElementById('ins-roof').value;
           payload.year_built = document.getElementById('ins-year').value;
+          payload.metadata = {
+            ...(f.metadata || {}),
+            heat_source: document.getElementById('ins-heat-source').value,
+            roof_updated_year: document.getElementById('ins-upd-roof').value.trim(),
+            electrical_updated_year: document.getElementById('ins-upd-elec').value.trim(),
+            plumbing_updated_year: document.getElementById('ins-upd-plumb').value.trim(),
+            inlet_count: document.getElementById('ins-inlet-count').value.trim(),
+            inlet_size: document.getElementById('ins-inlet-size').value.trim(),
+            fan_count: document.getElementById('ins-fan-count').value.trim(),
+            fan_size: document.getElementById('ins-fan-size').value.trim(),
+            airflow_cfm: document.getElementById('ins-airflow-cfm').value.trim(),
+            flock_size: document.getElementById('ins-flock-size').value.trim(),
+          };
         } else if (isSilo) {
           payload.construction_type = document.getElementById('ins-const').value;
           payload.capacity = document.getElementById('ins-capacity').value;
@@ -2183,6 +2255,7 @@
       document.getElementById('set-custom-zone-types').value = state.settings.custom_zone_types || '';
       document.getElementById('set-custom-hazard-types').value = state.settings.custom_hazard_types || '';
       document.getElementById('set-custom-pin-types').value = state.settings.custom_pin_types || '';
+      document.getElementById('set-custom-heat-sources').value = state.settings.custom_heat_sources || '';
       document.getElementById('settings-modal').classList.remove('hidden');
     });
 
@@ -2201,6 +2274,7 @@
           custom_zone_types: document.getElementById('set-custom-zone-types').value.trim(),
           custom_hazard_types: document.getElementById('set-custom-hazard-types').value.trim(),
           custom_pin_types: document.getElementById('set-custom-pin-types').value.trim(),
+          custom_heat_sources: document.getElementById('set-custom-heat-sources').value.trim(),
         }),
       });
       state.settings = { ...state.settings, ...updated };
@@ -2800,21 +2874,36 @@
           },
           {
             heading: 'Detailed Building & Silo Schedule',
-            headers: ['Name', 'Kind', 'Type', 'Area', 'Perimeter', 'Insured Value', '$/sq ft', 'Construction / Roof', 'Capacity / Height', 'Zone', 'Notes'],
+            headers: ['Name', 'Kind', 'Type', 'Area', 'Insured Value', '$/sq ft', 'Construction / Updates', 'Heat & Ventilation / Capacity', 'Zone', 'Notes'],
             rows: structures.map((s) => {
               const sqft = (Number(s.area_sqm) || 0) * 10.763910417;
               const val = Number(s.insured_value) || 0;
               const zName = zones.find((z) => z.id === s.zone_id)?.name || 'Unassigned';
+              const m = s.metadata || {};
+              const updates = [
+                m.roof_updated_year ? `Roof:${m.roof_updated_year}` : '',
+                m.electrical_updated_year ? `Elec:${m.electrical_updated_year}` : '',
+                m.plumbing_updated_year ? `Plumb:${m.plumbing_updated_year}` : '',
+              ].filter(Boolean).join(', ');
+              const constStr = [s.construction_type, s.roof_type, s.year_built, updates ? `Upd(${updates})` : ''].filter(Boolean).join(' / ') || '-';
+              const ventParts = [
+                m.heat_source && m.heat_source !== 'None / Unheated' ? `Heat: ${m.heat_source}` : '',
+                m.inlet_count || m.inlet_size ? `Inlets: ${m.inlet_count || '?'} (${m.inlet_size || '-'})` : '',
+                m.fan_count || m.fan_size ? `Fans: ${m.fan_count || '?'} (${m.fan_size || '-'})` : '',
+                m.airflow_cfm ? `CFM: ${m.airflow_cfm}` : '',
+                m.flock_size ? `Flock: ${m.flock_size}` : '',
+                s.capacity,
+                s.silo_height,
+              ].filter(Boolean).join(' · ') || '-';
               return [
                 s.name,
                 s.feature_type === 'silo' ? 'Silo/Bin' : 'Building',
                 s.subtype || '-',
                 formatArea(s.area_sqm, true),
-                formatLength(s.perimeter_m),
                 formatCurrency(val),
                 sqft > 0 ? `$${(val / sqft).toFixed(2)}` : '-',
-                [s.construction_type, s.roof_type, s.year_built].filter(Boolean).join(' / ') || '-',
-                [s.capacity, s.silo_height].filter(Boolean).join(' · ') || '-',
+                constStr,
+                ventParts,
                 zName,
                 s.notes || '',
               ];

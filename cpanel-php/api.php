@@ -183,6 +183,7 @@ function init_schema(PDO $pdo): void {
             irrigation VARCHAR(128) DEFAULT '',
             capacity VARCHAR(128) DEFAULT '',
             silo_height VARCHAR(64) DEFAULT '',
+            metadata_json LONGTEXT,
             notes LONGTEXT,
             color VARCHAR(32) DEFAULT '#3b82f6',
             geojson LONGTEXT NOT NULL,
@@ -259,7 +260,7 @@ function init_schema(PDO $pdo): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
-    foreach (["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"] as $colDef) {
+    foreach (["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''", "metadata_json LONGTEXT"] as $colDef) {
         try {
             $pdo->exec("ALTER TABLE features ADD COLUMN $colDef");
         } catch (Throwable $e) {
@@ -488,6 +489,7 @@ function get_farm_bundle(PDO $pdo, string $farmId): ?array {
     $features = $fStmt->fetchAll();
     foreach ($features as &$f) {
         $f['geojson'] = json_decode($f['geojson'], true);
+        $f['metadata'] = !empty($f['metadata_json']) ? (json_decode($f['metadata_json'], true) ?: []) : [];
     }
 
     $farm['zones'] = $zones;
@@ -1011,8 +1013,8 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
     $pdo->prepare("
         INSERT INTO features (id, farm_id, zone_id, feature_type, name, subtype,
                               insured_value, construction_type, roof_type, year_built,
-                              irrigation, capacity, silo_height, notes, color, geojson, area_sqm, perimeter_m, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              irrigation, capacity, silo_height, metadata_json, notes, color, geojson, area_sqm, perimeter_m, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ")->execute([
         $featId,
         $farmId,
@@ -1027,6 +1029,7 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
         $data['irrigation'] ?? '',
         $data['capacity'] ?? '',
         $data['silo_height'] ?? '',
+        json_encode($data['metadata'] ?? new stdClass()),
         $data['notes'] ?? '',
         $data['color'] ?? '#3b82f6',
         json_encode($data['geojson']),
@@ -1039,6 +1042,7 @@ if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'farms' && $parts
     $stmt->execute([$featId]);
     $row = $stmt->fetch();
     $row['geojson'] = json_decode($row['geojson'], true);
+    $row['metadata'] = !empty($row['metadata_json']) ? (json_decode($row['metadata_json'], true) ?: []) : [];
     json_out(201, $row);
 }
 
@@ -1053,15 +1057,20 @@ if (count($parts) === 2 && $parts[0] === 'features') {
     require_farm_access($pdo, $fFarmId, 'edit');
     if ($method === 'PUT') {
         $data = read_json();
-        $allowed = ['zone_id', 'feature_type', 'name', 'subtype', 'insured_value', 'construction_type', 'roof_type', 'year_built', 'irrigation', 'capacity', 'silo_height', 'notes', 'color', 'geojson', 'area_sqm', 'perimeter_m'];
+        $allowed = ['zone_id', 'feature_type', 'name', 'subtype', 'insured_value', 'construction_type', 'roof_type', 'year_built', 'irrigation', 'capacity', 'silo_height', 'metadata', 'notes', 'color', 'geojson', 'area_sqm', 'perimeter_m'];
         $sets = [];
         $vals = [];
         foreach ($allowed as $k) {
             if (array_key_exists($k, $data)) {
-                $sets[] = "`$k` = ?";
-                if ($k === 'geojson') $vals[] = json_encode($data[$k]);
-                elseif ($k === 'zone_id' && empty($data[$k])) $vals[] = null;
-                else $vals[] = $data[$k];
+                if ($k === 'metadata') {
+                    $sets[] = '`metadata_json` = ?';
+                    $vals[] = json_encode($data[$k] ?: new stdClass());
+                } else {
+                    $sets[] = "`$k` = ?";
+                    if ($k === 'geojson') $vals[] = json_encode($data[$k]);
+                    elseif ($k === 'zone_id' && empty($data[$k])) $vals[] = null;
+                    else $vals[] = $data[$k];
+                }
             }
         }
         if (empty($sets)) json_out(400, ['error' => 'No valid fields']);
@@ -1072,6 +1081,7 @@ if (count($parts) === 2 && $parts[0] === 'features') {
         $row = $stmt->fetch();
         $pdo->prepare('UPDATE farms SET updated_at = ? WHERE id = ?')->execute([now_iso(), $row['farm_id']]);
         $row['geojson'] = json_decode($row['geojson'], true);
+        $row['metadata'] = !empty($row['metadata_json']) ? (json_decode($row['metadata_json'], true) ?: []) : [];
         json_out(200, $row);
     }
     if ($method === 'DELETE') {

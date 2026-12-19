@@ -158,6 +158,7 @@ def init_db():
             irrigation VARCHAR(128) DEFAULT '',
             capacity VARCHAR(128) DEFAULT '',
             silo_height VARCHAR(64) DEFAULT '',
+            metadata_json {text_type},
             notes {text_type},
             color VARCHAR(32) DEFAULT '#3b82f6',
             geojson {text_type} NOT NULL,
@@ -233,7 +234,7 @@ def init_db():
         conn.execute(stmt)
 
     # Safe migrations for existing databases
-    for col_def in ["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"]:
+    for col_def in ["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''", f"metadata_json {text_type}"]:
         try:
             conn.execute(f"ALTER TABLE features ADD COLUMN {col_def}")
         except Exception:
@@ -506,6 +507,7 @@ def get_farm_bundle(farm_id):
     ]
     for f in features:
         f["geojson"] = json.loads(f["geojson"])
+        f["metadata"] = json.loads(f["metadata_json"]) if f.get("metadata_json") else {}
     conn.close()
     farm["zones"] = zones
     farm["features"] = features
