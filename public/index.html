@@ -14,7 +14,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -52,6 +52,9 @@
           <button type="button" class="unit-btn" data-unit="metric">Metric</button>
         </div>
 
+        <button type="button" id="btn-reports-modal" class="btn btn-secondary btn-sm">
+          Reports
+        </button>
         <button type="button" id="btn-export-modal" class="btn btn-secondary btn-sm">
           Export Map / Report
         </button>
@@ -610,6 +613,42 @@
     </div>
   </div>
 
+  <!-- Comprehensive Reports & Analytics Modal -->
+  <div id="reports-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:920px;max-height:90vh;display:flex;flex-direction:column">
+      <div class="modal-header">
+        <h3>Underwriting Reports &amp; Metrics</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="reports-modal">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px">
+        <div class="report-controls-bar">
+          <label style="flex:1">
+            <span>Report Type</span>
+            <select id="report-type-select" class="select-input">
+              <option value="farm_exec">1. Executive Underwriting Summary (Current Farm)</option>
+              <option value="portfolio">2. Portfolio Rollup (All Saved Farms)</option>
+              <option value="buildings_silos">3. Building &amp; Silo Valuation Schedule (Sq Ft &amp; $/Sq Ft)</option>
+              <option value="fields_crops">4. Crop, Field &amp; Land Acreage Breakdown</option>
+              <option value="zones_risk">5. Underwriting Zone &amp; Risk Tier Exposure</option>
+              <option value="hazard_audit">6. Fire / Hazard Buffer &amp; Separation Audit</option>
+            </select>
+          </label>
+          <div style="display:flex;gap:8px;align-items:flex-end">
+            <label class="check-row" style="margin-bottom:6px">
+              <input type="checkbox" id="rep-include-map" checked />
+              <span>Include Map in PDF</span>
+            </label>
+            <button type="button" id="btn-rep-csv" class="btn btn-secondary btn-sm">Download CSV</button>
+            <button type="button" id="btn-rep-pdf" class="btn btn-primary btn-sm">Print / Save PDF</button>
+          </div>
+        </div>
+
+        <div id="report-preview-kpis" class="rep-kpi-grid"></div>
+        <div id="report-preview-body" class="rep-preview-body"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Printable Report Overlay (hidden unless printing/previewing) -->
   <div id="print-report" class="print-report hidden"></div>
 
@@ -617,6 +656,6 @@
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

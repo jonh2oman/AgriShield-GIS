@@ -2139,6 +2139,12 @@
     document.getElementById('btn-do-geojson').addEventListener('click', handleExportGeoJSON);
     document.getElementById('btn-do-print-report').addEventListener('click', handlePrintReport);
 
+    // Comprehensive Reports Modal
+    document.getElementById('btn-reports-modal').addEventListener('click', openReportsModal);
+    document.getElementById('report-type-select').addEventListener('change', renderActiveReportPreview);
+    document.getElementById('btn-rep-csv').addEventListener('click', exportActiveReportCSV);
+    document.getElementById('btn-rep-pdf').addEventListener('click', printActiveReportPDF);
+
     // Snapshots & Audit History
     document.getElementById('btn-history-modal').addEventListener('click', openHistoryModal);
     document.getElementById('snapshot-form').addEventListener('submit', handleCreateSnapshot);
@@ -2374,6 +2380,468 @@
     });
     document.getElementById('snapshot-label').value = '';
     await Promise.all([loadSnapshotsList(), loadAuditList()]);
+  }
+
+  // --- Comprehensive Reports Engine ---
+  let cachedPortfolioBundles = null;
+  let activeReportData = null;
+
+  async function openReportsModal() {
+    cachedPortfolioBundles = null;
+    document.getElementById('reports-modal').classList.remove('hidden');
+    await renderActiveReportPreview();
+  }
+
+  async function getPortfolioBundles() {
+    if (cachedPortfolioBundles) return cachedPortfolioBundles;
+    const list = await api('/api/farms');
+    cachedPortfolioBundles = await Promise.all(list.map((f) => api(`/api/farms/${f.id}`)));
+    return cachedPortfolioBundles;
+  }
+
+  async function buildReportData(type) {
+    const f = state.currentFarm;
+    const feats = f?.features || [];
+    const zones = f?.zones || [];
+    const buildings = feats.filter((x) => x.feature_type === 'building');
+    const silos = feats.filter((x) => x.feature_type === 'silo');
+    const structures = [...buildings, ...silos];
+    const fields = feats.filter((x) => x.feature_type === 'field');
+    const borders = feats.filter((x) => x.feature_type === 'boundary');
+    const measures = feats.filter((x) => x.feature_type === 'measure');
+    const hazards = feats.filter((x) => x.feature_type === 'hazard');
+    const pins = feats.filter((x) => x.feature_type === 'pin');
+
+    if (type === 'portfolio') {
+      const bundles = await getPortfolioBundles();
+      let totalVal = 0, totalStructSqm = 0, totalFieldSqm = 0, totalZones = 0, totalHazards = 0;
+      const byFarmType = new Map();
+      const farmRows = [];
+
+      for (const b of bundles) {
+        const bf = b.features || [];
+        const bz = b.zones || [];
+        const bVal = bf.reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+        const bStructSqm = bf.filter((x) => x.feature_type === 'building' || x.feature_type === 'silo').reduce((s, x) => s + (Number(x.area_sqm) || 0), 0);
+        const bFieldSqm = bf.filter((x) => x.feature_type === 'field').reduce((s, x) => s + (Number(x.area_sqm) || 0), 0);
+        const bHaz = bf.filter((x) => x.feature_type === 'hazard').length;
+
+        totalVal += bVal;
+        totalStructSqm += bStructSqm;
+        totalFieldSqm += bFieldSqm;
+        totalZones += bz.length;
+        totalHazards += bHaz;
+
+        const ft = b.farm_type || 'Mixed / Other';
+        const cur = byFarmType.get(ft) || { count: 0, val: 0, structSqm: 0, fieldSqm: 0 };
+        cur.count += 1; cur.val += bVal; cur.structSqm += bStructSqm; cur.fieldSqm += bFieldSqm;
+        byFarmType.set(ft, cur);
+
+        farmRows.push([
+          b.name,
+          ft,
+          b.policy_number || '-',
+          b.insured_name || '-',
+          bf.filter((x) => x.feature_type === 'building' || x.feature_type === 'silo').length,
+          formatArea(bStructSqm, true),
+          bf.filter((x) => x.feature_type === 'field').length,
+          formatArea(bFieldSqm),
+          bz.length,
+          formatCurrency(bVal),
+        ]);
+      }
+
+      return {
+        title: 'Portfolio Rollup Report (All Farms)',
+        subtitle: `${bundles.length} Farms in Portfolio`,
+        kpis: [
+          { label: 'Total Farms', val: bundles.length, sub: `${byFarmType.size} farm types` },
+          { label: 'Portfolio Insured Value', val: formatCurrency(totalVal), sub: 'All mapped assets' },
+          { label: 'Total Structures Area', val: formatArea(totalStructSqm, true), sub: 'Buildings + Silos' },
+          { label: 'Total Farmland', val: formatArea(totalFieldSqm), sub: `${totalZones} UW zones · ${totalHazards} hazards` },
+        ],
+        sections: [
+          {
+            heading: 'Breakdown by Farm Type',
+            headers: ['Farm Type', 'Farms', 'Structures Area', 'Farmland Area', 'Total Insured Value'],
+            rows: Array.from(byFarmType.entries()).map(([ft, d]) => [
+              ft, d.count, formatArea(d.structSqm, true), formatArea(d.fieldSqm), formatCurrency(d.val),
+            ]),
+          },
+          {
+            heading: 'All Farms Schedule',
+            headers: ['Farm Name', 'Type', 'Policy #', 'Insured', 'Structures', 'Struct. Area', 'Fields', 'Field Area', 'Zones', 'Insured Value'],
+            rows: farmRows,
+          },
+        ],
+      };
+    }
+
+    if (type === 'buildings_silos') {
+      const totalSqm = structures.reduce((s, x) => s + (Number(x.area_sqm) || 0), 0);
+      const totalVal = structures.reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+      const totalSqft = totalSqm * 10.763910417;
+      const avgPerSqft = totalSqft > 0 ? totalVal / totalSqft : 0;
+
+      const byType = new Map();
+      for (const s of structures) {
+        const k = s.subtype || s.feature_type;
+        const cur = byType.get(k) || { count: 0, sqm: 0, val: 0 };
+        cur.count += 1; cur.sqm += Number(s.area_sqm) || 0; cur.val += Number(s.insured_value) || 0;
+        byType.set(k, cur);
+      }
+
+      return {
+        title: `${f.name} — Building & Silo Valuation Schedule`,
+        subtitle: `Policy #${f.policy_number || 'N/A'} · ${f.farm_type}`,
+        kpis: [
+          { label: 'Total Structures', val: structures.length, sub: `${buildings.length} buildings · ${silos.length} silos` },
+          { label: 'Total Footprint', val: formatArea(totalSqm, true), sub: `${Math.round(totalSqm).toLocaleString()} m²` },
+          { label: 'Total Insured Value', val: formatCurrency(totalVal), sub: `Avg $${avgPerSqft.toFixed(2)}/sq ft` },
+        ],
+        sections: [
+          {
+            heading: 'Summary by Structure Type',
+            headers: ['Structure Type', 'Count', 'Total Area', 'Total Insured Value', 'Avg $/sq ft'],
+            rows: Array.from(byType.entries()).map(([k, d]) => {
+              const sqft = d.sqm * 10.763910417;
+              return [k, d.count, formatArea(d.sqm, true), formatCurrency(d.val), sqft > 0 ? `$${(d.val / sqft).toFixed(2)}` : '-'];
+            }),
+          },
+          {
+            heading: 'Detailed Building & Silo Schedule',
+            headers: ['Name', 'Kind', 'Type', 'Area', 'Perimeter', 'Insured Value', '$/sq ft', 'Construction / Roof', 'Capacity / Height', 'Zone', 'Notes'],
+            rows: structures.map((s) => {
+              const sqft = (Number(s.area_sqm) || 0) * 10.763910417;
+              const val = Number(s.insured_value) || 0;
+              const zName = zones.find((z) => z.id === s.zone_id)?.name || 'Unassigned';
+              return [
+                s.name,
+                s.feature_type === 'silo' ? 'Silo/Bin' : 'Building',
+                s.subtype || '-',
+                formatArea(s.area_sqm, true),
+                formatLength(s.perimeter_m),
+                formatCurrency(val),
+                sqft > 0 ? `$${(val / sqft).toFixed(2)}` : '-',
+                [s.construction_type, s.roof_type, s.year_built].filter(Boolean).join(' / ') || '-',
+                [s.capacity, s.silo_height].filter(Boolean).join(' · ') || '-',
+                zName,
+                s.notes || '',
+              ];
+            }),
+          },
+        ],
+      };
+    }
+
+    if (type === 'fields_crops') {
+      const totalSqm = fields.reduce((s, x) => s + (Number(x.area_sqm) || 0), 0);
+      const totalVal = fields.reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+      const totalAcres = totalSqm / 4046.8564224;
+      const byCrop = new Map();
+      for (const fl of fields) {
+        const k = fl.subtype || 'Other';
+        const cur = byCrop.get(k) || { count: 0, sqm: 0, val: 0 };
+        cur.count += 1; cur.sqm += Number(fl.area_sqm) || 0; cur.val += Number(fl.insured_value) || 0;
+        byCrop.set(k, cur);
+      }
+
+      return {
+        title: `${f.name} — Crop, Field & Land Acreage Report`,
+        subtitle: `Policy #${f.policy_number || 'N/A'} · ${f.farm_type}`,
+        kpis: [
+          { label: 'Total Fields', val: fields.length, sub: `${borders.length} property borders` },
+          { label: 'Total Crop / Land Area', val: formatArea(totalSqm), sub: `${(totalSqm / 10000).toFixed(2)} ha` },
+          { label: 'Total Crop Value', val: formatCurrency(totalVal), sub: totalAcres > 0 ? `$${Math.round(totalVal / totalAcres).toLocaleString()}/ac` : '-' },
+        ],
+        sections: [
+          {
+            heading: 'Acreage & Value by Crop / Land Use',
+            headers: ['Crop / Use', 'Parcels', 'Total Area', '% of Mapped Land', 'Insured Value', 'Value / Acre'],
+            rows: Array.from(byCrop.entries()).map(([k, d]) => {
+              const ac = d.sqm / 4046.8564224;
+              const pct = totalSqm > 0 ? ((d.sqm / totalSqm) * 100).toFixed(1) + '%' : '0%';
+              return [k, d.count, formatArea(d.sqm), pct, formatCurrency(d.val), ac > 0 ? formatCurrency(d.val / ac) : '-'];
+            }),
+          },
+          {
+            heading: 'Field & Property Border Schedule',
+            headers: ['Name', 'Kind', 'Crop / Use', 'Area', 'Perimeter', 'Insured Value', 'Irrigation', 'Zone', 'Notes'],
+            rows: [...fields, ...borders].map((fl) => [
+              fl.name,
+              fl.feature_type,
+              fl.subtype || '-',
+              formatArea(fl.area_sqm),
+              formatLength(fl.perimeter_m),
+              formatCurrency(fl.insured_value),
+              fl.irrigation || '-',
+              zones.find((z) => z.id === fl.zone_id)?.name || 'Unassigned',
+              fl.notes || '',
+            ]),
+          },
+        ],
+      };
+    }
+
+    if (type === 'zones_risk') {
+      const totalZoneSqm = zones.reduce((s, z) => s + (Number(z.area_sqm) || 0), 0);
+      const totalLimit = zones.reduce((s, z) => s + (Number(z.coverage_limit) || 0), 0);
+      const byTier = new Map();
+      for (const z of zones) {
+        const t = z.risk_tier || 'Low';
+        const cur = byTier.get(t) || { count: 0, sqm: 0, limit: 0, ded: 0, assetVal: 0 };
+        cur.count += 1; cur.sqm += Number(z.area_sqm) || 0;
+        cur.limit += Number(z.coverage_limit) || 0; cur.ded += Number(z.deductible) || 0;
+        cur.assetVal += feats.filter((x) => x.zone_id === z.id).reduce((a, b) => a + (Number(b.insured_value) || 0), 0);
+        byTier.set(t, cur);
+      }
+
+      return {
+        title: `${f.name} — Underwriting Zone & Risk Tier Exposure`,
+        subtitle: `Policy #${f.policy_number || 'N/A'}`,
+        kpis: [
+          { label: 'Underwriting Zones', val: zones.length, sub: `${byTier.size} risk tiers` },
+          { label: 'Total Zoned Area', val: formatArea(totalZoneSqm), sub: 'Mapped zone footprint' },
+          { label: 'Total Coverage Limits', val: formatCurrency(totalLimit), sub: 'Sum across zones' },
+        ],
+        sections: [
+          {
+            heading: 'Exposure by Risk Tier',
+            headers: ['Risk Tier', 'Zones', 'Total Area', 'Assigned Asset Value', 'Coverage Limit', 'Total Deductibles'],
+            rows: Array.from(byTier.entries()).map(([t, d]) => [
+              t, d.count, formatArea(d.sqm), formatCurrency(d.assetVal), formatCurrency(d.limit), formatCurrency(d.ded),
+            ]),
+          },
+          {
+            heading: 'Underwriting Zones Schedule',
+            headers: ['Zone Name', 'Zone Type', 'Risk Tier', 'Area', 'Perimeter', 'Assigned Assets ($)', 'Coverage Limit', 'Deductible', 'Notes'],
+            rows: zones.map((z) => {
+              const assigned = feats.filter((x) => x.zone_id === z.id);
+              const assignedVal = assigned.reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+              return [
+                z.name, z.zone_type, z.risk_tier, formatArea(z.area_sqm), formatLength(z.perimeter_m),
+                `${assigned.length} (${formatCurrency(assignedVal)})`, formatCurrency(z.coverage_limit), formatCurrency(z.deductible), z.notes || '',
+              ];
+            }),
+          },
+        ],
+      };
+    }
+
+    if (type === 'hazard_audit') {
+      let exposedStructIds = new Set();
+      const hazardRows = hazards.map((h) => {
+        const bufM = Number(h.geojson?.properties?.buffer_m ?? 30.48);
+        const hits = getHazardExposures(h);
+        hits.forEach((x) => exposedStructIds.add(x.id));
+        const hitVal = hits.reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+        return [
+          h.name,
+          h.subtype,
+          formatLength(bufM),
+          hits.length ? hits.map((x) => x.name).join(', ') : 'None',
+          formatCurrency(hitVal),
+          h.notes || '',
+        ];
+      });
+      const exposedTotalVal = structures.filter((x) => exposedStructIds.has(x.id)).reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+      const shortMeasures = measures.filter((m) => (Number(m.perimeter_m) || 0) < 15.24); // < 50 ft
+
+      return {
+        title: `${f.name} — Fire, Hazard Buffer & Separation Audit`,
+        subtitle: `Policy #${f.policy_number || 'N/A'}`,
+        kpis: [
+          { label: 'Hazards Mapped', val: hazards.length, sub: `${exposedStructIds.size} structures in buffers` },
+          { label: 'Exposed Asset Value', val: formatCurrency(exposedTotalVal), sub: 'Inside hazard buffer rings' },
+          { label: 'Distance Lines', val: measures.length, sub: `${shortMeasures.length} under 50 ft` },
+          { label: 'Site Access / Utility Pins', val: pins.length, sub: 'Gates, water, shutoffs' },
+        ],
+        sections: [
+          {
+            heading: 'Hazard Markers & Buffer Exposure',
+            headers: ['Hazard Name', 'Type', 'Buffer Radius', 'Intersecting Structures', 'Exposed Value', 'Notes'],
+            rows: hazardRows.length ? hazardRows : [['No hazards mapped', '-', '-', '-', '-', '-']],
+          },
+          {
+            heading: 'Structure-to-Structure Distance Measurements',
+            headers: ['Label', 'Category', 'Measured Distance', '50 ft Separation Flag', 'Notes'],
+            rows: measures.length
+              ? measures.map((m) => [
+                  m.name, m.subtype, formatLength(m.perimeter_m),
+                  (Number(m.perimeter_m) || 0) < 15.24 ? '⚠ Under 50 ft' : 'OK',
+                  m.notes || '',
+                ])
+              : [['No distance lines measured', '-', '-', '-', '-']],
+          },
+          {
+            heading: 'Site Access, Water & Utility Pins',
+            headers: ['Pin Name', 'Category', 'Coordinates (Lat, Lng)', 'Notes'],
+            rows: pins.length
+              ? pins.map((p) => {
+                  const c = p.geojson?.geometry?.coordinates || [0, 0];
+                  return [p.name, p.subtype, `${Number(c[1]).toFixed(5)}, ${Number(c[0]).toFixed(5)}`, p.notes || ''];
+                })
+              : [['No site pins placed', '-', '-', '-']],
+          },
+        ],
+      };
+    }
+
+    // Default: 'farm_exec' (Executive Underwriting Summary for Current Farm)
+    const structSqm = structures.reduce((s, x) => s + (Number(x.area_sqm) || 0), 0);
+    const fieldSqm = fields.reduce((s, x) => s + (Number(x.area_sqm) || 0), 0);
+    const totalVal = feats.reduce((s, x) => s + (Number(x.insured_value) || 0), 0);
+    const totalZoneLimit = zones.reduce((s, z) => s + (Number(z.coverage_limit) || 0), 0);
+    const exposedSet = new Set();
+    hazards.forEach((h) => getHazardExposures(h).forEach((x) => exposedSet.add(x.id)));
+
+    return {
+      title: `${f.name} — Executive Underwriting Summary`,
+      subtitle: `Farm Type: ${f.farm_type} · Policy #${f.policy_number || 'N/A'} · Insured: ${f.insured_name || 'N/A'} · ${f.address || ''}`,
+      kpis: [
+        { label: 'Total Insured Value', val: formatCurrency(totalVal), sub: `${structures.length} structures · ${fields.length} fields` },
+        { label: 'Buildings & Silos', val: formatArea(structSqm, true), sub: formatCurrency(structures.reduce((s, x) => s + (Number(x.insured_value) || 0), 0)) },
+        { label: 'Farmland Area', val: formatArea(fieldSqm), sub: formatCurrency(fields.reduce((s, x) => s + (Number(x.insured_value) || 0), 0)) },
+        { label: 'UW Zones / Limits', val: `${zones.length} Zones`, sub: formatCurrency(totalZoneLimit) },
+        { label: 'Hazard Exposures', val: `${exposedSet.size} Flagged`, sub: `${hazards.length} hazards · ${measures.length} lines` },
+      ],
+      sections: [
+        {
+          heading: 'Asset & Coverage Rollup',
+          headers: ['Category', 'Count', 'Total Area / Length', 'Total Insured Value / Limit'],
+          rows: [
+            ['Buildings', buildings.length, formatArea(buildings.reduce((s, x) => s + (Number(x.area_sqm) || 0), 0), true), formatCurrency(buildings.reduce((s, x) => s + (Number(x.insured_value) || 0), 0))],
+            ['Silos & Grain Bins', silos.length, formatArea(silos.reduce((s, x) => s + (Number(x.area_sqm) || 0), 0), true), formatCurrency(silos.reduce((s, x) => s + (Number(x.insured_value) || 0), 0))],
+            ['Fields & Parcels', fields.length, formatArea(fieldSqm), formatCurrency(fields.reduce((s, x) => s + (Number(x.insured_value) || 0), 0))],
+            ['Underwriting Zones', zones.length, formatArea(zones.reduce((s, z) => s + (Number(z.area_sqm) || 0), 0)), formatCurrency(totalZoneLimit)],
+            ['Distance Measurements', measures.length, `${measures.length} lines`, '-'],
+            ['Hazards & Site Pins', hazards.length + pins.length, `${hazards.length} hazards / ${pins.length} pins`, `${exposedSet.size} exposed structures`],
+          ],
+        },
+        {
+          heading: 'Underwriting Zones',
+          headers: ['Zone', 'Type', 'Risk Tier', 'Area', 'Limit', 'Deductible'],
+          rows: zones.map((z) => [z.name, z.zone_type, z.risk_tier, formatArea(z.area_sqm), formatCurrency(z.coverage_limit), formatCurrency(z.deductible)]),
+        },
+        {
+          heading: 'Structures (Buildings & Silos)',
+          headers: ['Name', 'Type', 'Area', 'Insured Value', 'Construction / Capacity', 'Notes'],
+          rows: structures.map((s) => [
+            s.name, s.subtype, formatArea(s.area_sqm, true), formatCurrency(s.insured_value),
+            [s.construction_type, s.roof_type, s.capacity].filter(Boolean).join(' · ') || '-', s.notes || '',
+          ]),
+        },
+      ],
+    };
+  }
+
+  async function renderActiveReportPreview() {
+    const type = document.getElementById('report-type-select').value;
+    const kpiEl = document.getElementById('report-preview-kpis');
+    const bodyEl = document.getElementById('report-preview-body');
+    bodyEl.innerHTML = '<div class="muted-text">Generating report metrics...</div>';
+    kpiEl.innerHTML = '';
+
+    const data = await buildReportData(type);
+    activeReportData = data;
+
+    kpiEl.innerHTML = data.kpis
+      .map(
+        (k) => `<div class="rep-kpi-card">
+          <div class="rep-kpi-label">${escapeHtml(k.label)}</div>
+          <div class="rep-kpi-val">${escapeHtml(String(k.val))}</div>
+          <div class="rep-kpi-sub">${escapeHtml(k.sub || '')}</div>
+        </div>`
+      )
+      .join('');
+
+    bodyEl.innerHTML = data.sections
+      .map(
+        (sec) => `<div>
+          <h4>${escapeHtml(sec.heading)}</h4>
+          <table class="rep-dark-table">
+            <thead><tr>${sec.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
+            <tbody>
+              ${sec.rows
+                .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(String(c ?? ''))}</td>`).join('')}</tr>`)
+                .join('')}
+            </tbody>
+          </table>
+        </div>`
+      )
+      .join('');
+  }
+
+  function exportActiveReportCSV() {
+    if (!activeReportData) return;
+    const rows = [
+      [activeReportData.title],
+      [activeReportData.subtitle],
+      [],
+      ['KPI Summary'],
+      ...activeReportData.kpis.map((k) => [k.label, k.val, k.sub]),
+    ];
+    for (const sec of activeReportData.sections) {
+      rows.push([], [sec.heading], sec.headers, ...sec.rows);
+    }
+    const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeReportData.title.replace(/[^a-z0-9]+/gi, '_')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function printActiveReportPDF() {
+    if (!activeReportData) return;
+    const includeMap = document.getElementById('rep-include-map').checked;
+    let imgData = null;
+    if (includeMap && map) {
+      const mapEl = document.getElementById('map');
+      const canvas = await html2canvas(mapEl, { useCORS: true, allowTaint: false, backgroundColor: '#0b0f17', scale: 2 });
+      imgData = canvas.toDataURL('image/png');
+    }
+    document.getElementById('reports-modal').classList.add('hidden');
+
+    const reportEl = document.getElementById('print-report');
+    reportEl.innerHTML = `
+      <div class="report-toolbar">
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save as PDF</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-close-rep-print">Close Preview</button>
+      </div>
+      <div class="report-header">
+        <div>
+          <h1>${escapeHtml(activeReportData.title)}</h1>
+          <div class="report-meta">${escapeHtml(activeReportData.subtitle)}</div>
+        </div>
+        <div class="report-meta">Generated ${new Date().toLocaleDateString()}</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px">
+        ${activeReportData.kpis
+          .map(
+            (k) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px">
+              <div style="font-size:11px;color:#475569">${escapeHtml(k.label)}</div>
+              <div style="font-size:16px;font-weight:700">${escapeHtml(String(k.val))}</div>
+              <div style="font-size:11px;color:#2563eb">${escapeHtml(k.sub || '')}</div>
+            </div>`
+          )
+          .join('')}
+      </div>
+      ${imgData ? `<img src="${imgData}" class="report-map-img" alt="Farm Map Snapshot" />` : ''}
+      ${activeReportData.sections
+        .map(
+          (sec) => `<h3>${escapeHtml(sec.heading)}</h3>
+            <table class="report-table">
+              <thead><tr>${sec.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
+              <tbody>${sec.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(String(c ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody>
+            </table>`
+        )
+        .join('')}
+    `;
+    reportEl.classList.remove('hidden');
+    document.getElementById('btn-close-rep-print').onclick = () => reportEl.classList.add('hidden');
   }
 
   // --- Boot ---

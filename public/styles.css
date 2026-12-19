@@ -755,6 +755,70 @@ input:focus, select:focus, textarea:focus {
   color: var(--text-muted);
 }
 
+/* Reports Modal */
+.report-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.rep-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.rep-kpi-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.rep-kpi-label { font-size: 11px; color: var(--text-muted); }
+.rep-kpi-val { font-size: 18px; font-weight: 700; font-family: var(--font-mono); margin-top: 2px; color: #f8fafc; }
+.rep-kpi-sub { font-size: 11px; color: #93c5fd; font-family: var(--font-mono); margin-top: 2px; }
+
+.rep-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rep-preview-body h4 {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #93c5fd;
+}
+
+.rep-dark-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: rgba(7, 11, 18, 0.45);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.rep-dark-table th, .rep-dark-table td {
+  border: 1px solid var(--glass-border);
+  padding: 7px 9px;
+  text-align: left;
+}
+
+.rep-dark-table th {
+  background: rgba(255, 255, 255, 0.06);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 /* Printable Underwriting Report */
 .print-report {
   position: fixed;
