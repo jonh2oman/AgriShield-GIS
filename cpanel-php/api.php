@@ -121,6 +121,8 @@ function init_schema(PDO $pdo): void {
             email VARCHAR(191) DEFAULT '',
             password_hash VARCHAR(255) NOT NULL,
             role VARCHAR(32) NOT NULL DEFAULT 'underwriter',
+            totp_secret VARCHAR(64) DEFAULT '',
+            totp_enabled INT NOT NULL DEFAULT 0,
             created_at VARCHAR(64) NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
@@ -249,6 +251,13 @@ function init_schema(PDO $pdo): void {
             // Column already exists
         }
     }
+    foreach (["totp_secret VARCHAR(64) DEFAULT ''", "totp_enabled INT NOT NULL DEFAULT 0"] as $colDef) {
+        try {
+            $pdo->exec("ALTER TABLE users ADD COLUMN $colDef");
+        } catch (Throwable $e) {
+            // Column already exists
+        }
+    }
 
     $defaults = [
         'units' => 'both',
@@ -325,6 +334,66 @@ function require_admin(): void {
     if (($_SESSION['role'] ?? '') !== 'admin') {
         json_out(403, ['error' => 'Admin privileges required']);
     }
+}
+
+// --- Pure-PHP TOTP (RFC 6238) Helpers ---
+function totp_generate_secret(int $bytes = 20): string {
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $raw = random_bytes($bytes);
+    $bits = '';
+    for ($i = 0; $i < strlen($raw); $i++) {
+        $bits .= str_pad(decbin(ord($raw[$i])), 8, '0', STR_PAD_LEFT);
+    }
+    $secret = '';
+    foreach (str_split($bits, 5) as $chunk) {
+        if (strlen($chunk) < 5) $chunk = str_pad($chunk, 5, '0', STR_PAD_RIGHT);
+        $secret .= $alphabet[bindec($chunk)];
+    }
+    return $secret;
+}
+
+function base32_decode_str(string $b32): string {
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $b32 = strtoupper(preg_replace('/[^A-Z2-7]/i', '', $b32));
+    $bits = '';
+    for ($i = 0; $i < strlen($b32); $i++) {
+        $idx = strpos($alphabet, $b32[$i]);
+        if ($idx === false) continue;
+        $bits .= str_pad(decbin($idx), 5, '0', STR_PAD_LEFT);
+    }
+    $out = '';
+    foreach (str_split($bits, 8) as $byte) {
+        if (strlen($byte) === 8) $out .= chr(bindec($byte));
+    }
+    return $out;
+}
+
+function totp_code_at(string $secret, int $timeSlice): string {
+    $key = base32_decode_str($secret);
+    $time = pack('N*', 0) . pack('N*', $timeSlice);
+    $hash = hash_hmac('sha1', $time, $key, true);
+    $offset = ord(substr($hash, -1)) & 0x0F;
+    $part = substr($hash, $offset, 4);
+    $val = unpack('N', $part)[1] & 0x7FFFFFFF;
+    return str_pad((string)($val % 1000000), 6, '0', STR_PAD_LEFT);
+}
+
+function totp_verify(string $secret, string $code, int $window = 1): bool {
+    $code = preg_replace('/\s+/', '', $code);
+    if (!preg_match('/^\d{6}$/', $code) || $secret === '') return false;
+    $slice = (int)floor(time() / 30);
+    for ($i = -$window; $i <= $window; $i++) {
+        if (hash_equals(totp_code_at($secret, $slice + $i), $code)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function totp_uri(string $username, string $secret): string {
+    $issuer = rawurlencode('AgriShield GIS');
+    $acct = rawurlencode($username);
+    return "otpauth://totp/{$issuer}:{$acct}?secret={$secret}&issuer={$issuer}&digits=6&period=30";
 }
 
 function get_farm_bundle(PDO $pdo, string $farmId): ?array {
@@ -413,14 +482,19 @@ if ($method === 'POST' && $route === 'auth/register') {
         ->execute([$userId, $username, $email, $hash, $role, now_iso()]);
 
     if ($cnt === 0) {
-        session_regenerate_id(true);
-        $_SESSION['user_id'] = $userId;
-        $_SESSION['username'] = $username;
-        $_SESSION['email'] = $email;
-        $_SESSION['role'] = $role;
+        $secret = totp_generate_secret();
+        $_SESSION['pending_2fa_user_id'] = $userId;
+        $_SESSION['pending_2fa_setup'] = true;
+        $_SESSION['pending_2fa_secret'] = $secret;
+        json_out(201, [
+            'requires_2fa' => true,
+            'setup_required' => true,
+            'secret' => $secret,
+            'otpauth_uri' => totp_uri($username, $secret),
+        ]);
     }
 
-    json_out(201, ['user' => ['id' => $userId, 'username' => $username, 'email' => $email, 'role' => $role]]);
+    json_out(201, ['user' => ['id' => $userId, 'username' => $username, 'email' => $email, 'role' => $role, 'totp_enabled' => false]]);
 }
 
 if ($method === 'POST' && $route === 'auth/login') {
@@ -450,7 +524,71 @@ if ($method === 'POST' && $route === 'auth/login') {
         json_out(401, ['error' => 'Invalid username or password']);
     }
 
+    // Password valid -> require mandatory TOTP 2FA (setup QR if not yet enabled)
+    $_SESSION['pending_2fa_user_id'] = $user['id'];
+    if (!empty($user['totp_enabled']) && !empty($user['totp_secret'])) {
+        $_SESSION['pending_2fa_setup'] = false;
+        unset($_SESSION['pending_2fa_secret']);
+        json_out(200, [
+            'requires_2fa' => true,
+            'setup_required' => false,
+        ]);
+    } else {
+        $secret = totp_generate_secret();
+        $_SESSION['pending_2fa_setup'] = true;
+        $_SESSION['pending_2fa_secret'] = $secret;
+        json_out(200, [
+            'requires_2fa' => true,
+            'setup_required' => true,
+            'secret' => $secret,
+            'otpauth_uri' => totp_uri($user['username'], $secret),
+        ]);
+    }
+}
+
+if ($method === 'POST' && $route === 'auth/verify-2fa') {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $now = time();
+    $attStmt = $pdo->prepare('SELECT attempts, locked_until FROM login_attempts WHERE ip = ?');
+    $attStmt->execute([$ip]);
+    $att = $attStmt->fetch();
+    if ($att && (int)$att['locked_until'] > $now) {
+        $mins = (int)ceil(((int)$att['locked_until'] - $now) / 60);
+        json_out(429, ['error' => "Too many failed attempts. Try again in {$mins} minute(s)."]);
+    }
+
+    $pendingId = $_SESSION['pending_2fa_user_id'] ?? '';
+    if ($pendingId === '') {
+        json_out(401, ['error' => 'No pending login session. Please sign in again.']);
+    }
+
+    $stmt = $pdo->prepare('SELECT * FROM users WHERE id = ?');
+    $stmt->execute([$pendingId]);
+    $user = $stmt->fetch();
+    if (!$user) {
+        json_out(401, ['error' => 'Account not found.']);
+    }
+
+    $data = read_json();
+    $code = (string)($data['code'] ?? '');
+    $isSetup = !empty($_SESSION['pending_2fa_setup']);
+    $secret = $isSetup ? (string)($_SESSION['pending_2fa_secret'] ?? '') : (string)($user['totp_secret'] ?? '');
+
+    if (!totp_verify($secret, $code, 1)) {
+        $newAttempts = ($att && (int)$att['locked_until'] <= $now) ? ((int)$att['attempts'] + 1) : 1;
+        $lockedUntil = $newAttempts >= 5 ? ($now + 900) : 0;
+        $pdo->prepare('INSERT INTO login_attempts (ip, attempts, locked_until) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE attempts = VALUES(attempts), locked_until = VALUES(locked_until)')
+            ->execute([$ip, $newAttempts, $lockedUntil]);
+        json_out(401, ['error' => 'Invalid 6-digit authenticator code']);
+    }
+
+    if ($isSetup) {
+        $pdo->prepare('UPDATE users SET totp_secret = ?, totp_enabled = 1 WHERE id = ?')
+            ->execute([$secret, $user['id']]);
+    }
+
     $pdo->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([$ip]);
+    unset($_SESSION['pending_2fa_user_id'], $_SESSION['pending_2fa_setup'], $_SESSION['pending_2fa_secret']);
     session_regenerate_id(true);
     $_SESSION['user_id'] = $user['id'];
     $_SESSION['username'] = $user['username'];
@@ -473,8 +611,25 @@ if ($method === 'POST' && $route === 'auth/logout') {
 // Users (Admin)
 if ($method === 'GET' && $route === 'users') {
     require_admin();
-    $rows = $pdo->query('SELECT id, username, email, role, created_at FROM users ORDER BY created_at ASC')->fetchAll();
+    $rows = $pdo->query('SELECT id, username, email, role, totp_enabled, created_at FROM users ORDER BY created_at ASC')->fetchAll();
+    foreach ($rows as &$r) $r['totp_enabled'] = (bool)$r['totp_enabled'];
     json_out(200, $rows);
+}
+
+if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'users' && $parts[2] === 'reset-2fa') {
+    require_admin();
+    $pdo->prepare("UPDATE users SET totp_secret = '', totp_enabled = 0 WHERE id = ?")->execute([$parts[1]]);
+    json_out(200, ['ok' => true]);
+}
+
+if ($method === 'POST' && count($parts) === 3 && $parts[0] === 'users' && $parts[2] === 'reset-password') {
+    require_admin();
+    $data = read_json();
+    $pw = (string)($data['password'] ?? '');
+    if (strlen($pw) < 6) json_out(400, ['error' => 'Password must be at least 6 characters']);
+    $hash = password_hash($pw, PASSWORD_DEFAULT);
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $parts[1]]);
+    json_out(200, ['ok' => true]);
 }
 
 if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'users') {

@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=9" />
+  <link rel="stylesheet" href="/styles.css?v=10" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -528,6 +528,25 @@
           <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-sm" style="width:100%;padding:9px 12px;font-size:13px">Sign In</button>
         </div>
       </form>
+
+      <form id="auth-2fa-form" class="form-grid hidden">
+        <p id="auth-2fa-subtitle" class="muted-text" style="margin-bottom:4px"></p>
+        <div id="auth-qr-wrap" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:8px;margin:4px 0">
+          <div id="auth-qr-box" style="background:#ffffff;padding:10px;border-radius:10px"></div>
+          <div style="font-size:11px;color:var(--text-muted);text-align:center">
+            Manual key: <code id="auth-2fa-secret" style="color:#93c5fd;user-select:all"></code>
+          </div>
+        </div>
+        <label>
+          <span>6-Digit Authenticator Code</span>
+          <input type="text" id="auth-2fa-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required autocomplete="one-time-code" style="text-align:center;font-size:18px;letter-spacing:0.25em;font-family:var(--font-mono)" />
+        </label>
+        <div id="auth-2fa-error" class="auth-error hidden"></div>
+        <div class="form-actions" style="margin-top:6px;flex-direction:column">
+          <button type="submit" class="btn btn-primary btn-sm" style="width:100%;padding:9px 12px;font-size:13px">Verify &amp; Enter</button>
+          <button type="button" id="btn-2fa-back" class="btn btn-ghost btn-xs" style="width:100%">Back to Sign In</button>
+        </div>
+      </form>
       <div class="auth-splash-footer">
         Protected underwriting environment · Session encrypted
       </div>
@@ -647,6 +666,7 @@
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
-  <script src="/app.js?v=9"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>

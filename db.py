@@ -99,6 +99,8 @@ def init_db():
             email VARCHAR(191) DEFAULT '',
             password_hash VARCHAR(255) NOT NULL,
             role VARCHAR(32) NOT NULL DEFAULT 'underwriter',
+            totp_secret VARCHAR(64) DEFAULT '',
+            totp_enabled INT NOT NULL DEFAULT 0,
             created_at VARCHAR(64) NOT NULL
         ){engine_suffix}
         """,
@@ -213,6 +215,11 @@ def init_db():
     for col_def in ["capacity VARCHAR(128) DEFAULT ''", "silo_height VARCHAR(64) DEFAULT ''"]:
         try:
             conn.execute(f"ALTER TABLE features ADD COLUMN {col_def}")
+        except Exception:
+            pass
+    for col_def in ["totp_secret VARCHAR(64) DEFAULT ''", "totp_enabled INT NOT NULL DEFAULT 0"]:
+        try:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
         except Exception:
             pass
 

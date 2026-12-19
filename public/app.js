@@ -2151,6 +2151,8 @@
 
     // Auth & User Management
     document.getElementById('auth-form').addEventListener('submit', handleAuthSubmit);
+    document.getElementById('auth-2fa-form').addEventListener('submit', handle2FASubmit);
+    document.getElementById('btn-2fa-back').addEventListener('click', () => showAuthOverlay(state.authMode));
     document.getElementById('btn-logout').addEventListener('click', handleLogout);
     document.getElementById('btn-users-modal').addEventListener('click', openUsersModal);
     document.getElementById('add-user-form').addEventListener('submit', handleAddUser);
@@ -2168,6 +2170,8 @@
     const emailWrap = document.getElementById('auth-email-wrap');
     const btn = document.getElementById('auth-submit-btn');
     const errEl = document.getElementById('auth-error');
+    document.getElementById('auth-form').classList.remove('hidden');
+    document.getElementById('auth-2fa-form').classList.add('hidden');
     errEl.classList.add('hidden');
 
     if (mode === 'setup') {
@@ -2212,9 +2216,67 @@
         method: 'POST',
         body: JSON.stringify({ username, password, email }),
       });
+
+      if (data.requires_2fa) {
+        show2FAStep(data);
+        return;
+      }
+
       state.user = data.user;
       document.getElementById('auth-overlay').classList.add('hidden');
       document.getElementById('auth-form').reset();
+      updateUserHeader();
+      await loadProtectedApp();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+  }
+
+  function show2FAStep(data) {
+    document.getElementById('auth-form').classList.add('hidden');
+    const form2fa = document.getElementById('auth-2fa-form');
+    const err2fa = document.getElementById('auth-2fa-error');
+    const qrWrap = document.getElementById('auth-qr-wrap');
+    const qrBox = document.getElementById('auth-qr-box');
+    const sub = document.getElementById('auth-2fa-subtitle');
+    err2fa.classList.add('hidden');
+    document.getElementById('auth-2fa-code').value = '';
+
+    if (data.setup_required) {
+      document.getElementById('auth-title').textContent = 'Set Up Authenticator 2FA';
+      sub.textContent = 'Scan this QR code with Google Authenticator, Apple Passwords, or 1Password, then enter the 6-digit code.';
+      qrWrap.classList.remove('hidden');
+      qrBox.innerHTML = '';
+      if (window.QRCode) {
+        new QRCode(qrBox, { text: data.otpauth_uri, width: 148, height: 148 });
+      }
+      document.getElementById('auth-2fa-secret').textContent = data.secret || '';
+    } else {
+      document.getElementById('auth-title').textContent = 'Two-Factor Verification';
+      sub.textContent = 'Enter the 6-digit code from your Authenticator app to continue.';
+      qrWrap.classList.add('hidden');
+    }
+
+    form2fa.classList.remove('hidden');
+    document.getElementById('auth-2fa-code').focus();
+  }
+
+  async function handle2FASubmit(e) {
+    e.preventDefault();
+    const errEl = document.getElementById('auth-2fa-error');
+    errEl.classList.add('hidden');
+    const code = document.getElementById('auth-2fa-code').value.trim();
+
+    try {
+      const data = await api('/api/auth/verify-2fa', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      });
+      state.user = data.user;
+      document.getElementById('auth-overlay').classList.add('hidden');
+      document.getElementById('auth-form').reset();
+      document.getElementById('auth-2fa-form').reset();
       updateUserHeader();
       await loadProtectedApp();
     } catch (err) {
@@ -2246,15 +2308,37 @@
         <div class="layer-item-left">
           <div>
             <div class="layer-item-title">${escapeHtml(u.username)} <span class="layer-item-sub">(${u.role})</span></div>
-            <div class="layer-item-sub">${escapeHtml(u.email || 'No email')}</div>
+            <div class="layer-item-sub">${escapeHtml(u.email || 'No email')} · ${u.totp_enabled ? '2FA Active' : '2FA Pending'}</div>
           </div>
         </div>
-        ${
-          u.id !== state.user?.id
-            ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-del-user="${u.id}">Remove</button>`
-            : `<span class="layer-item-sub">You</span>`
-        }
+        <div class="layer-item-actions">
+          <button type="button" class="btn btn-ghost btn-xs" data-reset-pw="${u.id}">Reset PW</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-reset-2fa="${u.id}">Reset 2FA</button>
+          ${
+            u.id !== state.user?.id
+              ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-del-user="${u.id}">Remove</button>`
+              : `<span class="layer-item-sub">You</span>`
+          }
+        </div>
       `;
+      row.querySelector('[data-reset-pw]').addEventListener('click', async () => {
+        const pw = prompt(`Enter new password for "${u.username}" (min 6 chars):`);
+        if (!pw) return;
+        try {
+          await api(`/api/users/${u.id}/reset-password`, {
+            method: 'POST',
+            body: JSON.stringify({ password: pw }),
+          });
+          alert(`Password updated for ${u.username}.`);
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+      row.querySelector('[data-reset-2fa]').addEventListener('click', async () => {
+        if (!confirm(`Reset 2FA for "${u.username}"? They will scan a new QR code on next login.`)) return;
+        await api(`/api/users/${u.id}/reset-2fa`, { method: 'POST' });
+        await loadUsersList();
+      });
       const delBtn = row.querySelector('[data-del-user]');
       if (delBtn) {
         delBtn.addEventListener('click', async () => {

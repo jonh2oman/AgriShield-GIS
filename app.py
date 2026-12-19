@@ -1,7 +1,14 @@
+import base64
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import struct
+import time
 import uuid
 from functools import wraps
+from urllib.parse import quote
 
 from flask import Flask, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -134,10 +141,20 @@ def auth_register():
     conn.close()
 
     if user_count == 0:
-        session["user_id"] = user_id
-        session["username"] = username
-        session["email"] = email
-        session["role"] = role
+        secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii")
+        session["pending_2fa_user_id"] = user_id
+        session["pending_2fa_setup"] = True
+        session["pending_2fa_secret"] = secret
+        issuer = quote("AgriShield GIS")
+        acct = quote(username)
+        return jsonify(
+            {
+                "requires_2fa": True,
+                "setup_required": True,
+                "secret": secret,
+                "otpauth_uri": f"otpauth://totp/{issuer}:{acct}?secret={secret}&issuer={issuer}&digits=6&period=30",
+            }
+        ), 201
 
     return jsonify(
         {
@@ -146,9 +163,26 @@ def auth_register():
                 "username": username,
                 "email": email,
                 "role": role,
+                "totp_enabled": False,
             }
         }
     ), 201
+
+
+def _totp_verify(secret, code, window=1):
+    code = "".join(str(code or "").split())
+    if not code.isdigit() or len(code) != 6 or not secret:
+        return False
+    key = base64.b32decode(secret.upper() + "=" * ((8 - len(secret) % 8) % 8))
+    cur_slice = int(time.time() // 30)
+    for i in range(-window, window + 1):
+        msg = struct.pack(">Q", cur_slice + i)
+        h = hmac.new(key, msg, hashlib.sha1).digest()
+        offset = h[-1] & 0x0F
+        val = (struct.unpack(">I", h[offset : offset + 4])[0] & 0x7FFFFFFF) % 1000000
+        if hmac.compare_digest(f"{val:06d}", code):
+            return True
+    return False
 
 
 @app.post("/api/auth/login")
@@ -166,6 +200,61 @@ def auth_login():
     if not user or not check_password_hash(user["password_hash"], password):
         return jsonify({"error": "Invalid username or password"}), 401
 
+    session["pending_2fa_user_id"] = user["id"]
+    if user.get("totp_enabled") and user.get("totp_secret"):
+        session["pending_2fa_setup"] = False
+        session.pop("pending_2fa_secret", None)
+        return jsonify({"requires_2fa": True, "setup_required": False})
+
+    secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii")
+    session["pending_2fa_setup"] = True
+    session["pending_2fa_secret"] = secret
+    issuer = quote("AgriShield GIS")
+    acct = quote(user["username"])
+    return jsonify(
+        {
+            "requires_2fa": True,
+            "setup_required": True,
+            "secret": secret,
+            "otpauth_uri": f"otpauth://totp/{issuer}:{acct}?secret={secret}&issuer={issuer}&digits=6&period=30",
+        }
+    )
+
+
+@app.post("/api/auth/verify-2fa")
+def auth_verify_2fa():
+    pending_id = session.get("pending_2fa_user_id")
+    if not pending_id:
+        return jsonify({"error": "No pending login session. Please sign in again."}), 401
+
+    conn = db.get_conn()
+    user = db.row_to_dict(
+        conn.execute("SELECT * FROM users WHERE id = ?", (pending_id,)).fetchone()
+    )
+    if not user:
+        conn.close()
+        return jsonify({"error": "Account not found."}), 401
+
+    data = request.get_json(silent=True) or {}
+    code = data.get("code") or ""
+    is_setup = bool(session.get("pending_2fa_setup"))
+    secret = session.get("pending_2fa_secret", "") if is_setup else user.get("totp_secret", "")
+
+    if not _totp_verify(secret, code, 1):
+        conn.close()
+        return jsonify({"error": "Invalid 6-digit authenticator code"}), 401
+
+    if is_setup:
+        conn.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = 1 WHERE id = ?",
+            (secret, user["id"]),
+        )
+        conn.commit()
+    conn.close()
+
+    session.pop("pending_2fa_user_id", None)
+    session.pop("pending_2fa_setup", None)
+    session.pop("pending_2fa_secret", None)
     session["user_id"] = user["id"]
     session["username"] = user["username"]
     session["email"] = user.get("email", "")
@@ -196,11 +285,37 @@ def list_users():
     rows = [
         dict(r)
         for r in conn.execute(
-            "SELECT id, username, email, role, created_at FROM users ORDER BY created_at ASC"
+            "SELECT id, username, email, role, totp_enabled, created_at FROM users ORDER BY created_at ASC"
         ).fetchall()
     ]
     conn.close()
+    for r in rows:
+        r["totp_enabled"] = bool(r.get("totp_enabled"))
     return jsonify(rows)
+
+
+@app.post("/api/users/<user_id>/reset-2fa")
+@admin_required
+def reset_user_2fa(user_id):
+    conn = db.get_conn()
+    conn.execute("UPDATE users SET totp_secret = '', totp_enabled = 0 WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/users/<user_id>/reset-password")
+@admin_required
+def reset_user_password(user_id):
+    data = request.get_json(silent=True) or {}
+    pw = data.get("password") or ""
+    if len(pw) < 6:
+        return jsonify({"error": "Password must be at least 6 characters"}), 400
+    conn = db.get_conn()
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(pw), user_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
 
 
 @app.delete("/api/users/<user_id>")
