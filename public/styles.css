@@ -619,6 +619,49 @@ input:focus, select:focus, textarea:focus {
   font-size: 12px;
 }
 
+.auth-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(37, 99, 235, 0.22), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.18), transparent 45%),
+    #070b12;
+}
+
+.auth-splash-card {
+  width: 100%;
+  max-width: 420px;
+  background: rgba(17, 24, 39, 0.96);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 26px 28px;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.65);
+}
+
+.auth-splash-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.auth-splash-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 18px 0;
+}
+
+.auth-splash-footer {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* Printable Underwriting Report */
 .print-report {
   position: fixed;

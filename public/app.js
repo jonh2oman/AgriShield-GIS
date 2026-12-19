@@ -2231,6 +2231,10 @@
 
   function showAuthOverlay(mode) {
     state.authMode = mode;
+    state.currentFarm = null;
+    if (map) clearAllFarmLayers();
+    document.getElementById('app').classList.add('hidden');
+
     const overlay = document.getElementById('auth-overlay');
     const title = document.getElementById('auth-title');
     const sub = document.getElementById('auth-subtitle');
@@ -2245,8 +2249,8 @@
       emailWrap.classList.remove('hidden');
       btn.textContent = 'Create Admin & Enter';
     } else {
-      title.textContent = 'Sign In to AgriShield GIS';
-      sub.textContent = 'Enter your underwriter credentials to access mapped farms.';
+      title.textContent = 'Sign In';
+      sub.textContent = 'Authorized underwriters only. Sign in to access mapped farms and policy data.';
       emailWrap.classList.add('hidden');
       btn.textContent = 'Sign In';
     }
@@ -2323,46 +2327,7 @@
             ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-del-user="${u.id}">Remove</button>`
             : `<span class="layer-item-sub">You</span>`
         }
-        ${
-        hazards.length
-          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
-             <table class="report-table">
-               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
-               <tbody>
-                 ${hazards
-                   .map((h) => {
-                     const isH = h.feature_type === 'hazard';
-                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
-                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
-                     return `<tr>
-                       <td>${escapeHtml(h.name)}</td>
-                       <td>${escapeHtml(h.subtype)}</td>
-                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
-                       <td>${escapeHtml(h.notes || '')}</td>
-                     </tr>`;
-                   })
-                   .join('')}
-               </tbody>
-             </table>`
-          : ''
-      }
-
-      ${
-        photos.length
-          ? `<h3>Site Inspection Photos (${photos.length})</h3>
-             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
-               ${photos
-                 .map(
-                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
-                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
-                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : ''
-      }
-    `;
+      `;
       const delBtn = row.querySelector('[data-del-user]');
       if (delBtn) {
         delBtn.addEventListener('click', async () => {
@@ -2395,6 +2360,13 @@
   }
 
   async function loadProtectedApp() {
+    document.getElementById('app').classList.remove('hidden');
+    if (!map) {
+      initMap();
+    } else {
+      map.invalidateSize();
+    }
+
     const savedSettings = await api('/api/settings');
     state.settings = { ...state.settings, ...savedSettings };
 
@@ -2405,6 +2377,7 @@
     document.getElementById('native-zoom-select').value = state.settings.native_zoom_cap || 'auto';
 
     setBaseLayer(state.settings.base_layer || 'google_sat');
+    setTimeout(() => map && map.invalidateSize(), 50);
     await loadFarms();
   }
 
@@ -2484,7 +2457,6 @@
 
   // --- Boot ---
   async function init() {
-    initMap();
     bindEvents();
 
     const me = await api('/api/auth/me');

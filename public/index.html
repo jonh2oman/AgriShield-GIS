@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div id="app">
+  <div id="app" class="hidden">
     <!-- Top Header Bar -->
     <header class="topbar">
       <div class="brand">
@@ -452,14 +452,29 @@
     </div>
   </div>
 
-  <!-- Login / First-Run Admin Setup Overlay -->
-  <div id="auth-overlay" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:400px">
-      <div class="modal-header">
-        <h3 id="auth-title">Sign In to AgriShield GIS</h3>
+  <!-- Dedicated Full-Screen Login / Splash Gate -->
+  <div id="auth-overlay" class="auth-splash hidden">
+    <div class="auth-splash-card">
+      <div class="auth-splash-brand">
+        <div class="brand-logo" style="width:44px;height:44px">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/>
+            <path d="M8 13l3 3 5-6"/>
+          </svg>
+        </div>
+        <div>
+          <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em">AgriShield GIS</div>
+          <div style="font-size:12px;color:var(--text-muted)">Farm Underwriting &amp; Geospatial Risk Platform</div>
+        </div>
       </div>
-      <form id="auth-form" class="modal-body form-grid">
-        <p id="auth-subtitle" class="muted-text">Enter your underwriter credentials to access mapped farms.</p>
+
+      <div class="auth-splash-divider"></div>
+
+      <h3 id="auth-title" style="margin:0 0 6px;font-size:16px">Sign In</h3>
+      <form id="auth-form" class="form-grid">
+        <p id="auth-subtitle" class="muted-text" style="margin-bottom:4px">
+          Authorized underwriters only. Sign in to access mapped farms and policy data.
+        </p>
         <label>
           <span>Username</span>
           <input type="text" id="auth-username" required autocomplete="username" />
@@ -473,10 +488,13 @@
           <input type="password" id="auth-password" required autocomplete="current-password" />
         </label>
         <div id="auth-error" class="auth-error hidden"></div>
-        <div class="form-actions">
-          <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-sm" style="width:100%">Sign In</button>
+        <div class="form-actions" style="margin-top:6px">
+          <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-sm" style="width:100%;padding:9px 12px;font-size:13px">Sign In</button>
         </div>
       </form>
+      <div class="auth-splash-footer">
+        Protected underwriting environment · Session encrypted
+      </div>
     </div>
   </div>
 
