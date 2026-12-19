@@ -5,5 +5,6 @@ deployment:
     - /bin/cp -f public/index.html $DEPLOYPATH
     - /bin/cp -f public/app.js $DEPLOYPATH
     - /bin/cp -f public/styles.css $DEPLOYPATH
+    - /bin/cp -f public/splash-bg.jpg $DEPLOYPATH
     - /bin/cp -f cpanel-php/api.php $DEPLOYPATH
     - /bin/cp -f cpanel-php/.htaccess $DEPLOYPATH
