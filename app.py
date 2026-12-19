@@ -84,10 +84,21 @@ def auth_me():
     conn = db.get_conn()
     row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
     user_count = row["cnt"] if isinstance(row, dict) else row[0]
-    conn.close()
 
     if not session.get("user_id"):
+        conn.close()
         return jsonify({"authenticated": False, "has_users": user_count > 0})
+
+    u_row = db.row_to_dict(
+        conn.execute("SELECT id, username, email, role, preferences_json FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    )
+    conn.close()
+    prefs = {}
+    if u_row and u_row.get("preferences_json"):
+        try:
+            prefs = json.loads(u_row["preferences_json"])
+        except Exception:
+            prefs = {}
 
     return jsonify(
         {
@@ -96,11 +107,56 @@ def auth_me():
             "user": {
                 "id": session["user_id"],
                 "username": session["username"],
-                "email": session.get("email", ""),
+                "email": (u_row or {}).get("email", session.get("email", "")),
                 "role": session.get("role", "underwriter"),
+                "preferences": prefs,
             },
         }
     )
+
+
+@app.route("/api/auth/preferences", methods=["GET", "PUT"])
+@login_required
+def auth_preferences():
+    uid = session["user_id"]
+    conn = db.get_conn()
+    if request.method == "GET":
+        row = db.row_to_dict(conn.execute("SELECT email, preferences_json FROM users WHERE id = ?", (uid,)).fetchone())
+        conn.close()
+        prefs = json.loads(row["preferences_json"]) if row and row.get("preferences_json") else {}
+        return jsonify({"email": (row or {}).get("email", ""), "preferences": prefs})
+
+    data = request.get_json(silent=True) or {}
+    prefs = data.get("preferences") if isinstance(data.get("preferences"), dict) else {}
+    if "email" in data:
+        email = (data.get("email") or "").strip()
+        session["email"] = email
+        conn.execute("UPDATE users SET email = ?, preferences_json = ? WHERE id = ?", (email, json.dumps(prefs), uid))
+    else:
+        conn.execute("UPDATE users SET preferences_json = ? WHERE id = ?", (json.dumps(prefs), uid))
+    conn.commit()
+    conn.close()
+    return jsonify({"email": session.get("email", ""), "preferences": prefs})
+
+
+@app.post("/api/auth/change-password")
+@login_required
+def auth_change_password():
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    cur_pw = data.get("current_password") or ""
+    new_pw = data.get("new_password") or ""
+    if len(new_pw) < 6:
+        return jsonify({"error": "New password must be at least 6 characters"}), 400
+    conn = db.get_conn()
+    user = db.row_to_dict(conn.execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone())
+    if not user or not check_password_hash(user["password_hash"], cur_pw):
+        conn.close()
+        return jsonify({"error": "Current password is incorrect"}), 401
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(new_pw), uid))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
 
 
 @app.post("/api/auth/register")

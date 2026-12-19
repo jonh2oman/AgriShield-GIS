@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=12" />
+  <link rel="stylesheet" href="/styles.css?v=13" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -61,7 +61,9 @@
           Users
         </button>
         <div id="user-pill" class="user-pill hidden">
-          <span id="user-pill-name"></span>
+          <button type="button" id="btn-prefs-modal" class="btn btn-ghost btn-xs" style="border:none;padding:2px 6px;color:var(--text)" title="My Profile &amp; Preferences">
+            <span id="user-pill-name"></span>
+          </button>
           <button type="button" id="btn-logout" class="btn btn-ghost btn-xs">Sign Out</button>
         </div>
       </div>
@@ -699,6 +701,124 @@
     </div>
   </div>
 
+  <!-- User Profile & Personalization Preferences Modal -->
+  <div id="prefs-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:540px;max-height:88vh;overflow-y:auto">
+      <div class="modal-header">
+        <h3>My Profile &amp; Personalization</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="prefs-modal">✕</button>
+      </div>
+      <div class="modal-body form-grid">
+        <form id="prefs-form" class="form-grid">
+          <div class="section-header" style="margin-bottom:2px"><span>Identity &amp; Report Signature</span></div>
+          <div class="form-row-2">
+            <label>
+              <span>Display Name</span>
+              <input type="text" id="pref-display-name" placeholder="e.g. Jonathan Waterman" />
+            </label>
+            <label>
+              <span>Title / Role Label</span>
+              <input type="text" id="pref-title" placeholder="e.g. Senior Farm Underwriter" />
+            </label>
+          </div>
+          <label>
+            <span>Email Address</span>
+            <input type="email" id="pref-email" placeholder="you@company.com" />
+          </label>
+
+          <div class="section-header" style="margin-top:8px;margin-bottom:2px;border-top:1px solid var(--border);padding-top:10px">
+            <span>Theme &amp; Workspace Layout</span>
+          </div>
+          <div class="form-row-2">
+            <label>
+              <span>Accent Color</span>
+              <select id="pref-accent">
+                <option value="#3b82f6">Cobalt Blue (Default)</option>
+                <option value="#10b981">Emerald Green</option>
+                <option value="#06b6d4">Cyan</option>
+                <option value="#f59e0b">Amber Gold</option>
+                <option value="#8b5cf6">Violet</option>
+              </select>
+            </label>
+            <label>
+              <span>Panel Glass Style</span>
+              <select id="pref-glass">
+                <option value="frosted">Frosted Glass (Default)</option>
+                <option value="deep">Deep High-Contrast</option>
+                <option value="light">Lighter Translucent</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            <span>Default Sidebar Layout on Sign-In</span>
+            <select id="pref-layout">
+              <option value="both_open">Both Sidebars Open (Default)</option>
+              <option value="left_collapsed">Collapse Left Sidebar</option>
+              <option value="right_collapsed">Collapse Right Sidebar</option>
+              <option value="both_collapsed">Full-Screen Map (Both Collapsed)</option>
+            </select>
+          </label>
+
+          <div class="section-header" style="margin-top:8px;margin-bottom:2px;border-top:1px solid var(--border);padding-top:10px">
+            <span>My Map &amp; Unit Defaults</span>
+          </div>
+          <div class="form-row-2">
+            <label>
+              <span>Default Units</span>
+              <select id="pref-units">
+                <option value="both">Both (Imperial + Metric)</option>
+                <option value="imperial">Imperial Only</option>
+                <option value="metric">Metric Only</option>
+              </select>
+            </label>
+            <label>
+              <span>Default Satellite Layer</span>
+              <select id="pref-base-layer">
+                <option value="google_sat">Google Satellite</option>
+                <option value="bing_aerial">Bing Aerial</option>
+                <option value="esri_imagery">Esri World Imagery</option>
+                <option value="esri_clarity">Esri Clarity</option>
+                <option value="usgs_naip">USGS NAIP (US)</option>
+                <option value="osm">OpenStreetMap</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row-2">
+            <label>
+              <span>Default Home Coordinates (lat, lng)</span>
+              <input type="text" id="pref-home-coords" placeholder="e.g. 47.45748, -53.31086" />
+            </label>
+            <label>
+              <span>Default Zoom (1–22)</span>
+              <input type="number" id="pref-home-zoom" min="2" max="22" placeholder="16" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="button" id="btn-pref-use-view" class="btn btn-ghost btn-sm">Use Current Map View</button>
+            <button type="submit" class="btn btn-primary btn-sm">Save Preferences</button>
+          </div>
+        </form>
+
+        <form id="change-pw-form" class="form-grid" style="margin-top:10px;border-top:1px solid var(--border);padding-top:12px">
+          <div class="section-header" style="margin-bottom:2px"><span>Change My Password</span></div>
+          <div class="form-row-2">
+            <label>
+              <span>Current Password</span>
+              <input type="password" id="cpw-current" required autocomplete="current-password" />
+            </label>
+            <label>
+              <span>New Password (min 6)</span>
+              <input type="password" id="cpw-new" required minlength="6" autocomplete="new-password" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-secondary btn-sm">Update Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- Printable Report Overlay (hidden unless printing/previewing) -->
   <div id="print-report" class="print-report hidden"></div>
 
@@ -707,6 +827,6 @@
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
-  <script src="/app.js?v=12"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>

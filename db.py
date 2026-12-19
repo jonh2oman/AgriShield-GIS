@@ -101,6 +101,7 @@ def init_db():
             role VARCHAR(32) NOT NULL DEFAULT 'underwriter',
             totp_secret VARCHAR(64) DEFAULT '',
             totp_enabled INT NOT NULL DEFAULT 0,
+            preferences_json {text_type},
             created_at VARCHAR(64) NOT NULL
         ){engine_suffix}
         """,
@@ -242,6 +243,10 @@ def init_db():
             conn.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
         except Exception:
             pass
+    try:
+        conn.execute(f"ALTER TABLE users ADD COLUMN preferences_json {text_type}")
+    except Exception:
+        pass
     try:
         conn.execute("ALTER TABLE farms ADD COLUMN work_order_id VARCHAR(64) DEFAULT ''")
     except Exception:

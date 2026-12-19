@@ -2184,6 +2184,17 @@
     // Farm Sharing
     document.getElementById('btn-share-farm').addEventListener('click', openShareModal);
     document.getElementById('share-farm-form').addEventListener('submit', handleShareFarm);
+
+    // Profile & Personalization Preferences
+    document.getElementById('btn-prefs-modal').addEventListener('click', openPrefsModal);
+    document.getElementById('prefs-form').addEventListener('submit', handleSavePrefs);
+    document.getElementById('change-pw-form').addEventListener('submit', handleChangePassword);
+    document.getElementById('btn-pref-use-view').addEventListener('click', () => {
+      if (!map) return;
+      const c = map.getCenter();
+      document.getElementById('pref-home-coords').value = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+      document.getElementById('pref-home-zoom').value = map.getZoom();
+    });
   }
 
   function showAuthOverlay(mode) {
@@ -2222,7 +2233,8 @@
     const usersBtn = document.getElementById('btn-users-modal');
     if (state.user) {
       pill.classList.remove('hidden');
-      nameEl.textContent = `${state.user.username} (${state.user.role})`;
+      const disp = state.user.preferences?.display_name;
+      nameEl.textContent = disp ? `${disp} (${state.user.role})` : `${state.user.username} (${state.user.role})`;
       usersBtn.classList.toggle('hidden', state.user.role !== 'admin');
     } else {
       pill.classList.add('hidden');
@@ -2409,6 +2421,8 @@
     const savedSettings = await api('/api/settings');
     state.settings = { ...state.settings, ...savedSettings };
 
+    applyUserPreferences(state.user?.preferences || {}, true);
+
     document.querySelectorAll('.unit-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.unit === state.settings.units);
     });
@@ -2418,6 +2432,113 @@
     setBaseLayer(state.settings.base_layer || 'google_sat');
     setTimeout(() => map && map.invalidateSize(), 50);
     await loadFarms();
+    if (!state.currentFarm && state.user?.preferences?.home_coords) {
+      const m = state.user.preferences.home_coords.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+      if (m) map.setView([parseFloat(m[1]), parseFloat(m[2])], Number(state.user.preferences.home_zoom) || 16);
+    }
+  }
+
+  function applyUserPreferences(prefs = {}, applyLayout = false) {
+    const accentHoverMap = {
+      '#3b82f6': '#2563eb',
+      '#10b981': '#059669',
+      '#06b6d4': '#0891b2',
+      '#f59e0b': '#d97706',
+      '#8b5cf6': '#7c3aed',
+    };
+    const accent = prefs.accent || '#3b82f6';
+    document.documentElement.style.setProperty('--primary', accent);
+    document.documentElement.style.setProperty('--primary-hover', accentHoverMap[accent] || accent);
+
+    const glass = prefs.glass || 'frosted';
+    const glassBg =
+      glass === 'deep'
+        ? 'rgba(7, 11, 18, 0.88)'
+        : glass === 'light'
+        ? 'rgba(15, 23, 42, 0.52)'
+        : 'rgba(11, 17, 29, 0.68)';
+    document.querySelectorAll('.topbar, .sidebar').forEach((el) => {
+      el.style.background = glassBg;
+    });
+
+    if (prefs.units) state.settings.units = prefs.units;
+    if (prefs.base_layer) state.settings.base_layer = prefs.base_layer;
+
+    if (applyLayout && prefs.layout) {
+      const leftSb = document.querySelector('.left-sidebar');
+      const rightSb = document.querySelector('.right-sidebar');
+      const btnLeft = document.getElementById('btn-toggle-left');
+      const btnRight = document.getElementById('btn-toggle-right');
+      const hideLeft = prefs.layout === 'left_collapsed' || prefs.layout === 'both_collapsed';
+      const hideRight = prefs.layout === 'right_collapsed' || prefs.layout === 'both_collapsed';
+      leftSb.classList.toggle('collapsed', hideLeft);
+      rightSb.classList.toggle('collapsed', hideRight);
+      btnLeft.textContent = hideLeft ? '▶' : '◀';
+      btnRight.textContent = hideRight ? '◀' : '▶';
+    }
+  }
+
+  function openPrefsModal() {
+    const p = state.user?.preferences || {};
+    document.getElementById('pref-display-name').value = p.display_name || '';
+    document.getElementById('pref-title').value = p.title || '';
+    document.getElementById('pref-email').value = state.user?.email || '';
+    document.getElementById('pref-accent').value = p.accent || '#3b82f6';
+    document.getElementById('pref-glass').value = p.glass || 'frosted';
+    document.getElementById('pref-layout').value = p.layout || 'both_open';
+    document.getElementById('pref-units').value = p.units || state.settings.units || 'both';
+    document.getElementById('pref-base-layer').value = p.base_layer || state.settings.base_layer || 'google_sat';
+    document.getElementById('pref-home-coords').value = p.home_coords || '';
+    document.getElementById('pref-home-zoom').value = p.home_zoom || '';
+    document.getElementById('prefs-modal').classList.remove('hidden');
+  }
+
+  async function handleSavePrefs(e) {
+    e.preventDefault();
+    const prefs = {
+      display_name: document.getElementById('pref-display-name').value.trim(),
+      title: document.getElementById('pref-title').value.trim(),
+      accent: document.getElementById('pref-accent').value,
+      glass: document.getElementById('pref-glass').value,
+      layout: document.getElementById('pref-layout').value,
+      units: document.getElementById('pref-units').value,
+      base_layer: document.getElementById('pref-base-layer').value,
+      home_coords: document.getElementById('pref-home-coords').value.trim(),
+      home_zoom: document.getElementById('pref-home-zoom').value.trim(),
+    };
+    const email = document.getElementById('pref-email').value.trim();
+    const res = await api('/api/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ email, preferences: prefs }),
+    });
+    state.user.email = res.email;
+    state.user.preferences = res.preferences;
+    updateUserHeader();
+    applyUserPreferences(prefs, true);
+
+    document.querySelectorAll('.unit-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.unit === state.settings.units);
+    });
+    document.getElementById('base-layer-select').value = state.settings.base_layer;
+    setBaseLayer(state.settings.base_layer);
+    renderFarmLayers();
+    document.getElementById('prefs-modal').classList.add('hidden');
+  }
+
+  async function handleChangePassword(e) {
+    e.preventDefault();
+    const current_password = document.getElementById('cpw-current').value;
+    const new_password = document.getElementById('cpw-new').value;
+    try {
+      await api('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ current_password, new_password }),
+      });
+      document.getElementById('change-pw-form').reset();
+      alert('Your password has been updated.');
+    } catch (err) {
+      alert(err.message);
+    }
   }
 
   async function openHistoryModal() {

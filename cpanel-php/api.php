@@ -123,6 +123,7 @@ function init_schema(PDO $pdo): void {
             role VARCHAR(32) NOT NULL DEFAULT 'underwriter',
             totp_secret VARCHAR(64) DEFAULT '',
             totp_enabled INT NOT NULL DEFAULT 0,
+            preferences_json LONGTEXT,
             created_at VARCHAR(64) NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
@@ -265,7 +266,7 @@ function init_schema(PDO $pdo): void {
             // Column already exists
         }
     }
-    foreach (["totp_secret VARCHAR(64) DEFAULT ''", "totp_enabled INT NOT NULL DEFAULT 0"] as $colDef) {
+    foreach (["totp_secret VARCHAR(64) DEFAULT ''", "totp_enabled INT NOT NULL DEFAULT 0", "preferences_json LONGTEXT"] as $colDef) {
         try {
             $pdo->exec("ALTER TABLE users ADD COLUMN $colDef");
         } catch (Throwable $e) {
@@ -512,16 +513,64 @@ if ($method === 'GET' && $route === 'auth/me') {
     if (empty($_SESSION['user_id'])) {
         json_out(200, ['authenticated' => false, 'has_users' => $cnt > 0]);
     }
+    $uStmt = $pdo->prepare('SELECT id, username, email, role, preferences_json FROM users WHERE id = ?');
+    $uStmt->execute([$_SESSION['user_id']]);
+    $uRow = $uStmt->fetch();
+    $prefs = $uRow && !empty($uRow['preferences_json']) ? (json_decode($uRow['preferences_json'], true) ?: []) : [];
     json_out(200, [
         'authenticated' => true,
         'has_users' => $cnt > 0,
         'user' => [
             'id' => $_SESSION['user_id'],
             'username' => $_SESSION['username'],
-            'email' => $_SESSION['email'] ?? '',
+            'email' => $uRow['email'] ?? ($_SESSION['email'] ?? ''),
             'role' => $_SESSION['role'] ?? 'underwriter',
+            'preferences' => $prefs,
         ],
     ]);
+}
+
+if ($route === 'auth/preferences') {
+    require_login();
+    $uid = $_SESSION['user_id'];
+    if ($method === 'GET') {
+        $stmt = $pdo->prepare('SELECT email, preferences_json FROM users WHERE id = ?');
+        $stmt->execute([$uid]);
+        $row = $stmt->fetch();
+        $prefs = $row && !empty($row['preferences_json']) ? (json_decode($row['preferences_json'], true) ?: []) : [];
+        json_out(200, ['email' => $row['email'] ?? '', 'preferences' => $prefs]);
+    }
+    if ($method === 'PUT') {
+        $data = read_json();
+        $email = array_key_exists('email', $data) ? trim((string)$data['email']) : null;
+        $prefs = is_array($data['preferences'] ?? null) ? $data['preferences'] : [];
+        if ($email !== null) {
+            $_SESSION['email'] = $email;
+            $pdo->prepare('UPDATE users SET email = ?, preferences_json = ? WHERE id = ?')
+                ->execute([$email, json_encode($prefs), $uid]);
+        } else {
+            $pdo->prepare('UPDATE users SET preferences_json = ? WHERE id = ?')
+                ->execute([json_encode($prefs), $uid]);
+        }
+        json_out(200, ['email' => $_SESSION['email'] ?? '', 'preferences' => $prefs]);
+    }
+}
+
+if ($method === 'POST' && $route === 'auth/change-password') {
+    require_login();
+    $uid = $_SESSION['user_id'];
+    $data = read_json();
+    $curPw = (string)($data['current_password'] ?? '');
+    $newPw = (string)($data['new_password'] ?? '');
+    if (strlen($newPw) < 6) json_out(400, ['error' => 'New password must be at least 6 characters']);
+    $stmt = $pdo->prepare('SELECT password_hash FROM users WHERE id = ?');
+    $stmt->execute([$uid]);
+    $hash = (string)$stmt->fetchColumn();
+    if (!$hash || !password_verify($curPw, $hash)) {
+        json_out(401, ['error' => 'Current password is incorrect']);
+    }
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([password_hash($newPw, PASSWORD_DEFAULT), $uid]);
+    json_out(200, ['ok' => true]);
 }
 
 if ($method === 'POST' && $route === 'auth/register') {
@@ -667,11 +716,13 @@ if ($method === 'POST' && $route === 'auth/verify-2fa') {
     $_SESSION['email'] = $user['email'] ?? '';
     $_SESSION['role'] = $user['role'];
 
+    $prefs = !empty($user['preferences_json']) ? (json_decode($user['preferences_json'], true) ?: []) : [];
     json_out(200, ['user' => [
         'id' => $user['id'],
         'username' => $user['username'],
         'email' => $user['email'] ?? '',
         'role' => $user['role'],
+        'preferences' => $prefs,
     ]]);
 }
 
