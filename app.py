@@ -386,6 +386,7 @@ def create_zone(farm_id):
         ),
     )
     conn.execute("UPDATE farms SET updated_at = ? WHERE id = ?", (ts, farm_id))
+    db.log_audit(conn, farm_id, session.get("username"), f"Added {data.get('feature_type', 'asset')}: {data.get('name', 'Asset')}")
     conn.commit()
     row = dict(conn.execute("SELECT * FROM zones WHERE id = ?", (zone_id,)).fetchone())
     conn.close()
@@ -433,6 +434,7 @@ def update_zone(zone_id):
     conn.commit()
     row = dict(conn.execute("SELECT * FROM zones WHERE id = ?", (zone_id,)).fetchone())
     conn.execute("UPDATE farms SET updated_at = ? WHERE id = ?", (ts, row["farm_id"]))
+    db.log_audit(conn, row["farm_id"], session.get("username"), f"Updated {row['feature_type']}: {row['name']}")
     conn.commit()
     conn.close()
     row["geojson"] = json.loads(row["geojson"])
@@ -488,6 +490,7 @@ def create_feature(farm_id):
         ),
     )
     conn.execute("UPDATE farms SET updated_at = ? WHERE id = ?", (ts, farm_id))
+    db.log_audit(conn, farm_id, session.get("username"), f"Added {data.get('feature_type', 'asset')}: {data.get('name', 'Asset')}")
     conn.commit()
     row = dict(conn.execute("SELECT * FROM features WHERE id = ?", (feat_id,)).fetchone())
     conn.close()
@@ -538,6 +541,7 @@ def update_feature(feat_id):
     conn.commit()
     row = dict(conn.execute("SELECT * FROM features WHERE id = ?", (feat_id,)).fetchone())
     conn.execute("UPDATE farms SET updated_at = ? WHERE id = ?", (ts, row["farm_id"]))
+    db.log_audit(conn, row["farm_id"], session.get("username"), f"Updated {row['feature_type']}: {row['name']}")
     conn.commit()
     conn.close()
     row["geojson"] = json.loads(row["geojson"])
@@ -548,10 +552,145 @@ def update_feature(feat_id):
 @login_required
 def delete_feature(feat_id):
     conn = db.get_conn()
+    row = db.row_to_dict(conn.execute("SELECT farm_id, name, feature_type FROM features WHERE id = ?", (feat_id,)).fetchone())
     conn.execute("DELETE FROM features WHERE id = ?", (feat_id,))
+    if row:
+        db.log_audit(conn, row["farm_id"], session.get("username"), f"Deleted {row['feature_type']}: {row['name']}")
     conn.commit()
     conn.close()
     return jsonify({"deleted": feat_id})
+
+
+# --- Inspection Photos ---
+@app.get("/api/farms/<farm_id>/photos")
+@login_required
+def list_photos(farm_id):
+    feature_id = request.args.get("feature_id")
+    zone_id = request.args.get("zone_id")
+    conn = db.get_conn()
+    if feature_id:
+        rows = conn.execute(
+            "SELECT * FROM photos WHERE farm_id = ? AND feature_id = ? ORDER BY created_at DESC",
+            (farm_id, feature_id),
+        ).fetchall()
+    elif zone_id:
+        rows = conn.execute(
+            "SELECT * FROM photos WHERE farm_id = ? AND zone_id = ? ORDER BY created_at DESC",
+            (farm_id, zone_id),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM photos WHERE farm_id = ? ORDER BY created_at DESC",
+            (farm_id,),
+        ).fetchall()
+    conn.close()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.post("/api/farms/<farm_id>/photos")
+@login_required
+def upload_photo(farm_id):
+    data = request.get_json(silent=True) or {}
+    if not data.get("data_url"):
+        return jsonify({"error": "Missing image data"}), 400
+    photo_id = str(uuid.uuid4())
+    ts = db.now_iso()
+    conn = db.get_conn()
+    conn.execute(
+        """
+        INSERT INTO photos (id, farm_id, feature_id, zone_id, filename, caption, data_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            photo_id,
+            farm_id,
+            data.get("feature_id") or None,
+            data.get("zone_id") or None,
+            data.get("filename", "photo.jpg"),
+            data.get("caption", ""),
+            data["data_url"],
+            ts,
+        ),
+    )
+    db.log_audit(conn, farm_id, session.get("username"), f"Uploaded photo: {data.get('caption') or data.get('filename', 'photo')}")
+    conn.commit()
+    row = dict(conn.execute("SELECT * FROM photos WHERE id = ?", (photo_id,)).fetchone())
+    conn.close()
+    return jsonify(row), 201
+
+
+@app.delete("/api/photos/<photo_id>")
+@login_required
+def delete_photo(photo_id):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"deleted": photo_id})
+
+
+# --- Policy Snapshots & Audit Log ---
+@app.get("/api/farms/<farm_id>/snapshots")
+@login_required
+def list_snapshots(farm_id):
+    conn = db.get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, farm_id, label, created_by_name, bundle_json, created_at FROM snapshots WHERE farm_id = ? ORDER BY created_at DESC",
+            (farm_id,),
+        ).fetchall()
+    ]
+    conn.close()
+    for r in rows:
+        r["bundle"] = json.loads(r.pop("bundle_json"))
+    return jsonify(rows)
+
+
+@app.post("/api/farms/<farm_id>/snapshots")
+@login_required
+def create_snapshot(farm_id):
+    data = request.get_json(silent=True) or {}
+    label = (data.get("label") or "").strip() or f"Snapshot {db.now_iso()[:10]}"
+    bundle = db.get_farm_bundle(farm_id)
+    if not bundle:
+        return jsonify({"error": "Farm not found"}), 404
+    snap_id = str(uuid.uuid4())
+    ts = db.now_iso()
+    conn = db.get_conn()
+    conn.execute(
+        "INSERT INTO snapshots (id, farm_id, label, created_by_name, bundle_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (snap_id, farm_id, label, session.get("username", ""), json.dumps(bundle), ts),
+    )
+    db.log_audit(conn, farm_id, session.get("username"), f"Saved policy snapshot: {label}")
+    conn.commit()
+    conn.close()
+    return jsonify({"id": snap_id, "farm_id": farm_id, "label": label, "created_by_name": session.get("username", ""), "bundle": bundle, "created_at": ts}), 201
+
+
+@app.delete("/api/snapshots/<snap_id>")
+@login_required
+def delete_snapshot(snap_id):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM snapshots WHERE id = ?", (snap_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"deleted": snap_id})
+
+
+@app.get("/api/farms/<farm_id>/audit")
+@login_required
+def list_audit(farm_id):
+    conn = db.get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM audit_logs WHERE farm_id = ? ORDER BY created_at DESC LIMIT 100",
+            (farm_id,),
+        ).fetchall()
+    ]
+    conn.close()
+    return jsonify(rows)
 
 
 if __name__ == "__main__":

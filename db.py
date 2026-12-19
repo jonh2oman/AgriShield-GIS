@@ -26,6 +26,13 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+def log_audit(conn, farm_id, username, action):
+    conn.execute(
+        "INSERT INTO audit_logs (id, farm_id, username, action, created_at) VALUES (?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), farm_id, username or "system", action[:255], now_iso()),
+    )
+
+
 class DBConnection:
     """Unified thin wrapper over SQLite and PyMySQL using `?` placeholders."""
 
@@ -161,6 +168,40 @@ def init_db():
         CREATE TABLE IF NOT EXISTS settings (
             `key` VARCHAR(64) PRIMARY KEY,
             `value` {text_type} NOT NULL
+        ){engine_suffix}
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS photos (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            feature_id VARCHAR(36) DEFAULT NULL,
+            zone_id VARCHAR(36) DEFAULT NULL,
+            filename VARCHAR(255) DEFAULT '',
+            caption VARCHAR(255) DEFAULT '',
+            data_url {text_type} NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
+        ){engine_suffix}
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS snapshots (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            label VARCHAR(255) NOT NULL,
+            created_by_name VARCHAR(191) DEFAULT '',
+            bundle_json {text_type} NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
+        ){engine_suffix}
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            username VARCHAR(191) DEFAULT '',
+            action VARCHAR(255) NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
         ){engine_suffix}
         """,
     ]

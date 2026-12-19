@@ -130,7 +130,10 @@
 
         <!-- Live Portfolio Summary -->
         <div class="panel-section stats-section">
-          <div class="section-header"><span>Mapped Summary</span></div>
+          <div class="section-header">
+            <span>Mapped Summary</span>
+            <button type="button" id="btn-history-modal" class="btn btn-ghost btn-xs">Snapshots &amp; Log</button>
+          </div>
           <div class="stats-grid">
             <div class="stat-card">
               <div class="stat-label">Buildings</div>
@@ -178,6 +181,12 @@
           </button>
           <button type="button" class="draw-btn" data-draw="measure" title="Measure distance between structures">
             <span class="dot dot-measure"></span> Measure Line
+          </button>
+          <button type="button" class="draw-btn" data-draw="hazard" title="Place Hazard Marker with Exposure Buffer Ring">
+            <span class="dot dot-hazard"></span> Hazard / Buffer
+          </button>
+          <button type="button" class="draw-btn" data-draw="pin" title="Place Site Access, Utility, or Water Pin">
+            <span class="dot dot-pin"></span> Site Pin
           </button>
           <div class="toolbar-sep"></div>
           <button type="button" id="btn-edit-mode" class="draw-btn" title="Edit existing polygon vertices">
@@ -261,6 +270,24 @@
               <span class="swatch-inline" style="background:#f43f5e"></span>
               <span>Distance Measurements</span>
             </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-hazards" checked />
+              <span class="swatch-inline" style="background:#f97316"></span>
+              <span>Hazards &amp; Buffer Rings</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-pins" checked />
+              <span class="swatch-inline" style="background:#eab308"></span>
+              <span>Site Access &amp; Utility Pins</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-hydro" />
+              <span>Surface Water &amp; Hydro Overlay</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-topo" />
+              <span>Elevation &amp; Contours Overlay</span>
+            </label>
           </div>
         </div>
 
@@ -322,6 +349,10 @@
             <input type="checkbox" id="exp-measures" checked />
             <span>Distance Measurements</span>
           </label>
+          <label class="check-row">
+            <input type="checkbox" id="exp-hazards" checked />
+            <span>Hazards, Buffers &amp; Site Pins</span>
+          </label>
           <div class="export-zones-header">Underwriting Zone Layers:</div>
           <div id="export-zones-checklist" class="export-zones-checklist"></div>
         </div>
@@ -329,6 +360,9 @@
         <div class="export-actions-grid">
           <button type="button" id="btn-do-print-report" class="btn btn-primary">
             Printable Underwriting Report (PDF)
+          </button>
+          <button type="button" id="btn-do-csv" class="btn btn-secondary">
+            Download Schedule (CSV / Excel)
           </button>
           <button type="button" id="btn-do-png" class="btn btn-secondary">
             Download PNG Map Image
@@ -492,6 +526,26 @@
           <button type="button" id="btn-save-notes-modal" class="btn btn-primary btn-sm">Save Notes</button>
           <button type="button" class="btn btn-ghost btn-sm modal-close" data-close="notes-modal">Close</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Policy Snapshots & Audit Log Modal -->
+  <div id="history-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:600px">
+      <div class="modal-header">
+        <h3>Policy Snapshots &amp; Audit History</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="history-modal">✕</button>
+      </div>
+      <div class="modal-body form-grid">
+        <form id="snapshot-form" style="display:flex;gap:8px">
+          <input type="text" id="snapshot-label" placeholder="Snapshot label (e.g. 2026 Renewal Baseline)" required />
+          <button type="submit" class="btn btn-primary btn-sm" style="white-space:nowrap">Save Snapshot</button>
+        </form>
+        <div class="section-header" style="margin-top:6px;margin-bottom:2px"><span>Saved Snapshots</span></div>
+        <div id="snapshots-list" class="layer-list" style="max-height:160px"></div>
+        <div class="section-header" style="margin-top:8px;margin-bottom:2px"><span>Recent Activity Log</span></div>
+        <div id="audit-list" class="layer-list" style="max-height:180px"></div>
       </div>
     </div>
   </div>

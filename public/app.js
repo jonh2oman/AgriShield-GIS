@@ -25,6 +25,10 @@
       fields: true,
       boundaries: true,
       measures: true,
+      hazards: true,
+      pins: true,
+      hydro: false,
+      topo: false,
     },
   };
 
@@ -32,6 +36,8 @@
   let map;
   let baseTileLayer = null;
   let labelsTileLayer = null;
+  let hydroTileLayer = null;
+  let topoTileLayer = null;
 
   const zoneLayerGroups = new Map(); // zoneId -> L.LayerGroup
   const buildingsGroup = L.layerGroup();
@@ -39,6 +45,8 @@
   const fieldsGroup = L.layerGroup();
   const boundariesGroup = L.layerGroup();
   const measuresGroup = L.layerGroup();
+  const hazardsGroup = L.layerGroup();
+  const pinsGroup = L.layerGroup();
   const layerIndex = new Map(); // "zone:<id>" | "feature:<id>" -> L.Layer
 
   // --- Helpers: Units & Formatting ---
@@ -129,6 +137,8 @@
     fieldsGroup.addTo(map);
     boundariesGroup.addTo(map);
     measuresGroup.addTo(map);
+    hazardsGroup.addTo(map);
+    pinsGroup.addTo(map);
 
     map.on('mousemove', (e) => {
       document.getElementById('hud-coords').textContent =
@@ -154,6 +164,8 @@
         liveEl.textContent = 'Click start point, then click end point (double-click to finish)...';
         workingLayer.on('pm:vertexadded', () => updateLiveLineMeasure(workingLayer));
         workingLayer.on('pm:snapdrag', () => updateLiveLineMeasure(workingLayer));
+      } else if (shape === 'Marker') {
+        liveEl.textContent = 'Click on the map to place marker...';
       } else {
         liveEl.textContent = 'Click points on map to draw polygon...';
         workingLayer.on('pm:vertexadded', () => updateLiveMeasure(workingLayer));
@@ -347,9 +359,18 @@
       zone: '#f59e0b',
       boundary: '#a855f7',
       measure: '#f43f5e',
+      hazard: '#f97316',
+      pin: '#eab308',
     };
 
-    const pmShape = mode === 'silo' ? 'Circle' : mode === 'measure' ? 'Line' : 'Polygon';
+    const pmShape =
+      mode === 'silo'
+        ? 'Circle'
+        : mode === 'measure'
+        ? 'Line'
+        : mode === 'hazard' || mode === 'pin'
+        ? 'Marker'
+        : 'Polygon';
 
     map.pm.enableDraw(pmShape, {
       snappable: true,
@@ -416,7 +437,12 @@
         field: { name: 'New Field', subtype: 'Corn', color: '#22c55e' },
         boundary: { name: 'Farm Property Border', subtype: 'Perimeter', color: '#a855f7' },
         measure: { name: `Distance (${formatLength(perimeter_m)})`, subtype: 'Structure Separation', color: '#f43f5e' },
+        hazard: { name: 'Fuel / Propane Tank', subtype: 'Fuel / Propane Tank', color: '#f97316' },
+        pin: { name: 'Main Gate / Access', subtype: 'Main Gate / Access', color: '#eab308' },
       };
+      if (mode === 'hazard') {
+        geojson.properties = { ...(geojson.properties || {}), buffer_m: 30.48 }; // 100 ft default buffer
+      }
       const d = defaults[mode] || defaults.building;
       const created = await api(`/api/farms/${farmId}/features`, {
         method: 'POST',
@@ -485,6 +511,8 @@
     fieldsGroup.clearLayers();
     boundariesGroup.clearLayers();
     measuresGroup.clearLayers();
+    hazardsGroup.clearLayers();
+    pinsGroup.clearLayers();
     layerIndex.clear();
   }
 
@@ -520,37 +548,80 @@
       if (z.visible) grp.addTo(map);
     }
 
-    // 2. Render Features (Buildings, Silos, Fields, Borders, Measurements)
+    // 2. Render Features (Buildings, Silos, Fields, Borders, Measurements, Hazards, Pins)
     for (const f of state.currentFarm.features || []) {
       const isBoundary = f.feature_type === 'boundary';
       const isMeasure = f.feature_type === 'measure';
       const isBldg = f.feature_type === 'building';
       const isSilo = f.feature_type === 'silo';
+      const isHazard = f.feature_type === 'hazard';
+      const isPin = f.feature_type === 'pin';
 
-      const layer = L.geoJSON(f.geojson, {
-        style: {
-          color: f.color,
-          weight: isBoundary || isMeasure ? 3 : 2,
-          dashArray: isMeasure ? '6, 5' : null,
-          fillColor: f.color,
-          fillOpacity: isBoundary ? 0.04 : isBldg || isSilo ? 0.42 : 0.25,
-        },
-      }).getLayers()[0];
-
-      if (!layer) continue;
-
-      if (isMeasure) {
-        layer.bindTooltip(
-          `${escapeHtml(f.name)}<br/>${formatLength(f.perimeter_m)}`,
-          { permanent: true, direction: 'center', className: 'measure-label-tooltip' }
-        );
+      let layer;
+      if (isHazard || isPin) {
+        const coords = f.geojson?.geometry?.coordinates || [0, 0];
+        const latlng = [coords[1], coords[0]];
+        layer = L.circleMarker(latlng, {
+          radius: isHazard ? 8 : 7,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: f.color || (isHazard ? '#f97316' : '#eab308'),
+          fillOpacity: 1,
+        });
+        if (isHazard) {
+          const bufM = Number(f.geojson?.properties?.buffer_m ?? 30.48);
+          if (bufM > 0) {
+            const ring = L.circle(latlng, {
+              radius: bufM,
+              color: f.color || '#f97316',
+              weight: 2,
+              dashArray: '5, 5',
+              fillColor: f.color || '#f97316',
+              fillOpacity: 0.14,
+              interactive: false,
+            });
+            hazardsGroup.addLayer(ring);
+          }
+          const exposures = getHazardExposures(f);
+          const expHtml = exposures.length
+            ? `<br/><span style="color:#fdba74">⚠ ${exposures.length} structure(s) inside buffer</span>`
+            : '';
+          layer.bindTooltip(
+            `<strong>${escapeHtml(f.name)}</strong> (${escapeHtml(f.subtype)})<br/>Buffer: ${formatLength(bufM)}${expHtml}`,
+            { sticky: true }
+          );
+        } else {
+          layer.bindTooltip(
+            `<strong>${escapeHtml(f.name)}</strong> (${escapeHtml(f.subtype)})`,
+            { sticky: true }
+          );
+        }
       } else {
-        const valLine = f.insured_value ? `<br/>Insured: ${formatCurrency(f.insured_value)}` : '';
-        const capLine = isSilo && f.capacity ? `<br/>Capacity: ${escapeHtml(f.capacity)}` : '';
-        layer.bindTooltip(
-          `<strong>${escapeHtml(f.name)}</strong> (${escapeHtml(f.subtype || f.feature_type)})<br/>${formatArea(f.area_sqm, isBldg || isSilo)}${capLine}${valLine}`,
-          { sticky: true }
-        );
+        layer = L.geoJSON(f.geojson, {
+          style: {
+            color: f.color,
+            weight: isBoundary || isMeasure ? 3 : 2,
+            dashArray: isMeasure ? '6, 5' : null,
+            fillColor: f.color,
+            fillOpacity: isBoundary ? 0.04 : isBldg || isSilo ? 0.42 : 0.25,
+          },
+        }).getLayers()[0];
+
+        if (!layer) continue;
+
+        if (isMeasure) {
+          layer.bindTooltip(
+            `${escapeHtml(f.name)}<br/>${formatLength(f.perimeter_m)}`,
+            { permanent: true, direction: 'center', className: 'measure-label-tooltip' }
+          );
+        } else {
+          const valLine = f.insured_value ? `<br/>Insured: ${formatCurrency(f.insured_value)}` : '';
+          const capLine = isSilo && f.capacity ? `<br/>Capacity: ${escapeHtml(f.capacity)}` : '';
+          layer.bindTooltip(
+            `<strong>${escapeHtml(f.name)}</strong> (${escapeHtml(f.subtype || f.feature_type)})<br/>${formatArea(f.area_sqm, isBldg || isSilo)}${capLine}${valLine}`,
+            { sticky: true }
+          );
+        }
       }
       layer.on('click', () => openInspector('feature', f.id));
       layer.on('pm:edit', () => handleLayerEdited('feature', f.id, layer));
@@ -559,6 +630,8 @@
       else if (isSilo) silosGroup.addLayer(layer);
       else if (f.feature_type === 'field') fieldsGroup.addLayer(layer);
       else if (isMeasure) measuresGroup.addLayer(layer);
+      else if (isHazard) hazardsGroup.addLayer(layer);
+      else if (isPin) pinsGroup.addLayer(layer);
       else boundariesGroup.addLayer(layer);
 
       layerIndex.set(`feature:${f.id}`, layer);
@@ -567,6 +640,54 @@
     syncFeatureGroupVisibility();
     renderLayerLists();
     updateSummaryStats();
+  }
+
+  function getHazardExposures(hazard) {
+    const coords = hazard.geojson?.geometry?.coordinates;
+    const bufM = Number(hazard.geojson?.properties?.buffer_m ?? 30.48);
+    if (!coords || bufM <= 0) return [];
+    try {
+      const bufPoly = turf.circle(coords, bufM / 1000, { steps: 32, units: 'kilometers' });
+      const hits = [];
+      for (const f of state.currentFarm?.features || []) {
+        if (f.feature_type !== 'building' && f.feature_type !== 'silo') continue;
+        if (turf.booleanIntersects(bufPoly, f.geojson)) {
+          hits.push(f);
+        }
+      }
+      return hits;
+    } catch {
+      return [];
+    }
+  }
+
+  function setOverlayLayer(kind, enabled) {
+    state.layerVisibility[kind] = enabled;
+    if (kind === 'hydro') {
+      if (hydroTileLayer) {
+        map.removeLayer(hydroTileLayer);
+        hydroTileLayer = null;
+      }
+      if (enabled) {
+        hydroTileLayer = L.tileLayer(
+          'https://basemap.nationalmap.gov/arcgis/rest/services/USGSHydroCached/MapServer/tile/{z}/{y}/{x}',
+          { maxNativeZoom: 16, maxZoom: 22, opacity: 0.65, crossOrigin: 'anonymous' }
+        );
+        hydroTileLayer.addTo(map);
+      }
+    } else if (kind === 'topo') {
+      if (topoTileLayer) {
+        map.removeLayer(topoTileLayer);
+        topoTileLayer = null;
+      }
+      if (enabled) {
+        topoTileLayer = L.tileLayer(
+          'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+          { maxNativeZoom: 17, maxZoom: 22, opacity: 0.45, crossOrigin: 'anonymous' }
+        );
+        topoTileLayer.addTo(map);
+      }
+    }
   }
 
   function syncFeatureGroupVisibility() {
@@ -584,6 +705,12 @@
 
     if (state.layerVisibility.measures) measuresGroup.addTo(map);
     else map.removeLayer(measuresGroup);
+
+    if (state.layerVisibility.hazards) hazardsGroup.addTo(map);
+    else map.removeLayer(hazardsGroup);
+
+    if (state.layerVisibility.pins) pinsGroup.addTo(map);
+    else map.removeLayer(pinsGroup);
   }
 
   function renderLayerLists() {
@@ -613,7 +740,46 @@
           <div class="layer-item-actions">
             <span class="risk-badge risk-${z.risk_tier}">${z.risk_tier}</span>
           </div>
-        `;
+          ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
         const checkbox = item.querySelector('input[type="checkbox"]');
         checkbox.addEventListener('click', (ev) => ev.stopPropagation());
         checkbox.addEventListener('change', async () => {
@@ -647,8 +813,17 @@
           (state.selectedItem?.kind === 'feature' && state.selectedItem?.id === f.id ? ' selected' : '');
         const isSmallArea = f.feature_type === 'building' || f.feature_type === 'silo';
         const isMeasure = f.feature_type === 'measure';
-        const subMetric = isMeasure ? formatLength(f.perimeter_m) : formatArea(f.area_sqm, isSmallArea);
+        const isHazard = f.feature_type === 'hazard';
+        const isPin = f.feature_type === 'pin';
+        const subMetric = isMeasure
+          ? formatLength(f.perimeter_m)
+          : isHazard
+          ? `Buffer: ${formatLength(f.geojson?.properties?.buffer_m ?? 30.48)}`
+          : isPin
+          ? 'Site Pin'
+          : formatArea(f.area_sqm, isSmallArea);
         const hasNotes = (f.notes || '').trim().length > 0;
+        const expHits = isHazard ? getHazardExposures(f) : [];
         item.innerHTML = `
           <div class="layer-item-left">
             <span class="swatch-inline" style="background:${f.color}"></span>
@@ -658,10 +833,50 @@
             </div>
           </div>
           <div class="layer-item-actions">
+            ${expHits.length ? `<span class="risk-badge risk-High" title="${expHits.length} structure(s) in buffer">!${expHits.length}</span>` : ''}
             ${hasNotes ? `<button type="button" class="btn btn-ghost btn-xs btn-note-pop" title="View Free-Form Notes">Notes</button>` : ''}
             <span class="layer-item-sub">${f.insured_value ? formatCurrency(f.insured_value) : ''}</span>
           </div>
-        `;
+          ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
         const noteBtn = item.querySelector('.btn-note-pop');
         if (noteBtn) {
           noteBtn.addEventListener('click', (ev) => {
@@ -680,8 +895,11 @@
 
   function zoomToLayer(kind, id) {
     const layer = layerIndex.get(`${kind}:${id}`);
-    if (layer && layer.getBounds) {
+    if (!layer) return;
+    if (layer.getBounds) {
       map.fitBounds(layer.getBounds(), { padding: [50, 50], maxZoom: 19 });
+    } else if (layer.getLatLng) {
+      map.setView(layer.getLatLng(), 18);
     }
   }
 
@@ -751,7 +969,46 @@
           <button type="submit" class="btn btn-primary btn-sm">Save Zone</button>
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
-      `;
+        ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         const updated = await api(`/api/zones/${z.id}`, {
@@ -783,12 +1040,19 @@
       const isBldg = f.feature_type === 'building';
       const isSilo = f.feature_type === 'silo';
       const isMeasure = f.feature_type === 'measure';
+      const isHazard = f.feature_type === 'hazard';
+      const isPin = f.feature_type === 'pin';
+      const isPointMarker = isHazard || isPin;
       document.getElementById('inspector-title').textContent = isBldg
         ? 'Building Asset'
         : isSilo
         ? 'Silo / Grain Bin'
         : isMeasure
         ? 'Distance Measurement'
+        : isHazard
+        ? 'Hazard & Exposure Buffer'
+        : isPin
+        ? 'Site Access / Utility Pin'
         : f.feature_type === 'field'
         ? 'Field / Parcel'
         : 'Property Border';
@@ -798,6 +1062,16 @@
       } else if (isSilo) {
         const radiusM = f.geojson?.properties?.radius_m || Math.sqrt((f.area_sqm || 0) / Math.PI);
         meas.innerHTML = `Diameter: ${formatLength(radiusM * 2)}<br/>Footprint: ${formatArea(f.area_sqm, true)}<br/>Circumference: ${formatLength(f.perimeter_m)}`;
+      } else if (isHazard) {
+        const bufM = Number(f.geojson?.properties?.buffer_m ?? 30.48);
+        const exposures = getHazardExposures(f);
+        meas.innerHTML = `Buffer Radius: <strong>${formatLength(bufM)}</strong>` +
+          (exposures.length
+            ? `<div class="exposure-alert" style="margin-top:6px;margin-bottom:0">⚠ Exposure Warning: ${exposures.map((e) => escapeHtml(e.name)).join(', ')} inside buffer!</div>`
+            : '<br/>No buildings/silos inside buffer.');
+      } else if (isPin) {
+        const c = f.geojson?.geometry?.coordinates || [0, 0];
+        meas.innerHTML = `Coordinates: ${Number(c[1]).toFixed(5)}, ${Number(c[0]).toFixed(5)}`;
       } else {
         meas.innerHTML = `Area: ${formatArea(f.area_sqm, isBldg)}<br/>Perimeter: ${formatLength(f.perimeter_m)}`;
       }
@@ -808,6 +1082,10 @@
         ? ['Grain Bin', 'Tower Silo', 'Bunker / Trench', 'Feed Tank', 'Liquid / Slurry Tank', 'Other']
         : isMeasure
         ? ['Structure Separation', 'Setback Distance', 'Utility / Road Clearance', 'Other']
+        : isHazard
+        ? ['Fuel / Propane Tank', 'Grain Dryer', 'Chemical / Fertilizer Storage', 'Fire Pond / Hydrant', 'Electrical Panel / Generator', 'Other']
+        : isPin
+        ? ['Main Gate / Access', 'Well / Pump', 'Solar Array', 'Electrical Shutoff', 'Manure Lagoon', 'Water Source', 'Other']
         : f.feature_type === 'field'
         ? ['Corn', 'Soybeans', 'Wheat', 'Hay / Alfalfa', 'Pasture', 'Orchard', 'Vineyard', 'Vegetable', 'Fallow', 'Other']
         : ['Perimeter', 'Easement', 'Fence Line'];
@@ -825,19 +1103,24 @@
             </select>
           </label>
           ${
-            isMeasure
+            isMeasure || isPointMarker
               ? `<label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>`
               : `<label><span>Insured Value ($)</span><input type="number" id="ins-val" value="${f.insured_value || 0}" /></label>`
           }
         </div>
         ${
-          !isMeasure
+          !isMeasure && !isPointMarker
             ? `<label><span>Assigned Underwriting Zone</span>
                 <select id="ins-zone-id">
                   <option value="">-- Unassigned --</option>
                   ${zoneOptions}
                 </select>
               </label>`
+            : ''
+        }
+        ${
+          isHazard
+            ? `<label><span>Exposure Buffer Radius (ft)</span><input type="number" id="ins-buffer-ft" min="0" step="5" value="${Math.round((Number(f.geojson?.properties?.buffer_m ?? 30.48)) * 3.28084)}" /></label>`
             : ''
         }
         ${
@@ -870,7 +1153,7 @@
             ? `<label><span>Irrigation / Drainage</span><input type="text" id="ins-irrig" value="${escapeAttr(f.irrigation || '')}" placeholder="Center Pivot, Dryland, Tile" /></label>`
             : ''
         }
-        ${!isMeasure ? `<label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>` : ''}
+        ${!isMeasure && !isPointMarker ? `<label><span>Color</span><input type="color" id="ins-color" value="${f.color}" style="height:32px;padding:2px" /></label>` : ''}
         <label>
           <span style="display:flex;justify-content:space-between;align-items:center">
             <span>Free-Form Underwriting Notes</span>
@@ -882,7 +1165,46 @@
           <button type="submit" class="btn btn-primary btn-sm">Save</button>
           <button type="button" id="btn-del-item" class="btn btn-danger-ghost btn-sm">Delete</button>
         </div>
-      `;
+        ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
       document.getElementById('btn-expand-notes').onclick = () => openNotesModal(f.id);
       form.onsubmit = async (ev) => {
         ev.preventDefault();
@@ -892,9 +1214,17 @@
           color: document.getElementById('ins-color').value,
           notes: document.getElementById('ins-notes').value,
         };
-        if (!isMeasure) {
+        if (!isMeasure && !isPointMarker) {
           payload.insured_value = Number(document.getElementById('ins-val').value) || 0;
           payload.zone_id = document.getElementById('ins-zone-id').value || null;
+        }
+        if (isHazard) {
+          const ft = Number(document.getElementById('ins-buffer-ft').value) || 0;
+          const updatedGeo = {
+            ...f.geojson,
+            properties: { ...(f.geojson?.properties || {}), buffer_m: ft / 3.280839895 },
+          };
+          payload.geojson = updatedGeo;
         }
         if (isBldg) {
           payload.construction_type = document.getElementById('ins-const').value;
@@ -924,6 +1254,178 @@
         renderFarmLayers();
       };
     }
+
+    // Append Inspection Photos Gallery for any selected Zone or Feature
+    renderInspectorPhotosSection(kind, id);
+  }
+
+  async function renderInspectorPhotosSection(kind, id) {
+    const form = document.getElementById('inspector-form');
+    const existing = document.getElementById('inspector-photos-box');
+    if (existing) existing.remove();
+
+    const box = document.createElement('div');
+    box.id = 'inspector-photos-box';
+    box.style.marginTop = '12px';
+    box.style.paddingTop = '10px';
+    box.style.borderTop = '1px solid var(--border)';
+    box.innerHTML = `
+      <div class="section-header" style="margin-bottom:6px">
+        <span>Site Inspection Photos</span>
+        <label class="btn btn-ghost btn-xs" style="cursor:pointer;margin:0;flex-direction:row">
+          + Upload Photo
+          <input type="file" id="ins-photo-input" accept="image/*" style="display:none" />
+        </label>
+      </div>
+      <div id="ins-photo-grid" class="photo-grid"></div>
+      ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
+    form.parentNode.appendChild(box);
+
+    const grid = document.getElementById('ins-photo-grid');
+    const param = kind === 'zone' ? `zone_id=${id}` : `feature_id=${id}`;
+    const photos = await api(`/api/farms/${state.currentFarm.id}/photos?${param}`);
+    if (photos.length === 0) {
+      grid.innerHTML = '<div class="muted-text" style="grid-column:1/-1">No inspection photos attached yet.</div>';
+    } else {
+      for (const p of photos) {
+        const wrap = document.createElement('div');
+        wrap.className = 'photo-thumb-wrap';
+        wrap.innerHTML = `
+          <img src="${p.data_url}" alt="${escapeAttr(p.caption || p.filename)}" title="${escapeAttr(p.caption || p.filename)}" />
+          <button type="button" class="photo-del-btn" title="Delete Photo">✕</button>
+          ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
+        wrap.querySelector('img').onclick = () => {
+          const w = window.open('', '_blank');
+          if (w) {
+            w.document.write(`<title>${escapeHtml(p.caption || p.filename)}</title><body style="margin:0;background:#0b0f17;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="${p.data_url}" style="max-width:96vw;max-height:96vh"/></body>`);
+          }
+        };
+        wrap.querySelector('.photo-del-btn').onclick = async () => {
+          if (!confirm('Delete this inspection photo?')) return;
+          await api(`/api/photos/${p.id}`, { method: 'DELETE' });
+          renderInspectorPhotosSection(kind, id);
+        };
+        grid.appendChild(wrap);
+      }
+    }
+
+    document.getElementById('ins-photo-input').onchange = async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const caption = prompt('Optional photo caption (e.g. Roof condition, Main breaker):', file.name) || file.name;
+      const dataUrl = await resizeImageToDataUrl(file, 1100, 0.78);
+      await api(`/api/farms/${state.currentFarm.id}/photos`, {
+        method: 'POST',
+        body: JSON.stringify({
+          feature_id: kind === 'feature' ? id : null,
+          zone_id: kind === 'zone' ? id : null,
+          filename: file.name,
+          caption,
+          data_url: dataUrl,
+        }),
+      });
+      renderInspectorPhotosSection(kind, id);
+    };
+  }
+
+  function resizeImageToDataUrl(file, maxWidth, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = reject;
+        img.src = e.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
   }
 
   function closeInspector() {
@@ -1022,7 +1524,46 @@
           <input type="checkbox" class="exp-zone-cb" value="${z.id}" ${z.visible ? 'checked' : ''} />
           <span class="swatch-inline" style="background:${z.color}"></span>
           <span>${escapeHtml(z.name)}</span>
-        `;
+          ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
         checklist.appendChild(lbl);
       }
     }
@@ -1039,6 +1580,7 @@
       includeFields: document.getElementById('exp-fields').checked,
       includeBoundaries: document.getElementById('exp-boundaries').checked,
       includeMeasures: document.getElementById('exp-measures').checked,
+      includeHazards: document.getElementById('exp-hazards').checked,
       selectedZoneIds,
     };
   }
@@ -1052,6 +1594,8 @@
     const prevFields = state.layerVisibility.fields;
     const prevBoundaries = state.layerVisibility.boundaries;
     const prevMeasures = state.layerVisibility.measures;
+    const prevHazards = state.layerVisibility.hazards;
+    const prevPins = state.layerVisibility.pins;
     const prevZoneVis = new Map();
 
     if (!sel.includeBase) {
@@ -1063,6 +1607,8 @@
     state.layerVisibility.fields = sel.includeFields;
     state.layerVisibility.boundaries = sel.includeBoundaries;
     state.layerVisibility.measures = sel.includeMeasures;
+    state.layerVisibility.hazards = sel.includeHazards;
+    state.layerVisibility.pins = sel.includeHazards;
     syncFeatureGroupVisibility();
 
     for (const z of state.currentFarm.zones || []) {
@@ -1085,6 +1631,8 @@
       state.layerVisibility.fields = prevFields;
       state.layerVisibility.boundaries = prevBoundaries;
       state.layerVisibility.measures = prevMeasures;
+      state.layerVisibility.hazards = prevHazards;
+      state.layerVisibility.pins = prevPins;
       syncFeatureGroupVisibility();
       for (const z of state.currentFarm.zones || []) {
         const grp = zoneLayerGroups.get(z.id);
@@ -1146,6 +1694,7 @@
       if (f.feature_type === 'field' && !sel.includeFields) continue;
       if (f.feature_type === 'boundary' && !sel.includeBoundaries) continue;
       if (f.feature_type === 'measure' && !sel.includeMeasures) continue;
+      if ((f.feature_type === 'hazard' || f.feature_type === 'pin') && !sel.includeHazards) continue;
       features.push({
         ...f.geojson,
         properties: {
@@ -1181,12 +1730,70 @@
     document.getElementById('export-modal').classList.add('hidden');
   }
 
+  function csvCell(v) {
+    const s = String(v ?? '').replace(/"/g, '""');
+    return `"${s}"`;
+  }
+
+  function handleExportCSV() {
+    const sel = getExportSelection();
+    const f = state.currentFarm;
+    const rows = [
+      ['AgriShield GIS Underwriting Schedule'],
+      ['Farm Name', f.name, 'Farm Type', f.farm_type, 'Policy #', f.policy_number || '', 'Insured', f.insured_name || '', 'Address', f.address || ''],
+      [],
+      ['Section', 'Name', 'Category / Type', 'Risk / Construction', 'Area / Footprint', 'Length / Buffer', 'Insured Value / Limit', 'Capacity / Deductible', 'Extra (Roof/Year/Height/Irrigation)', 'Notes'],
+    ];
+
+    for (const z of f.zones || []) {
+      if (!sel.selectedZoneIds.has(z.id)) continue;
+      rows.push([
+        'Underwriting Zone', z.name, z.zone_type, z.risk_tier,
+        formatArea(z.area_sqm), formatLength(z.perimeter_m),
+        z.coverage_limit || 0, `Deductible: ${z.deductible || 0}`, '', z.notes || '',
+      ]);
+    }
+
+    for (const item of f.features || []) {
+      const t = item.feature_type;
+      if ((t === 'building' || t === 'silo') && !sel.includeBuildings) continue;
+      if (t === 'field' && !sel.includeFields) continue;
+      if (t === 'boundary' && !sel.includeBoundaries) continue;
+      if (t === 'measure' && !sel.includeMeasures) continue;
+      if ((t === 'hazard' || t === 'pin') && !sel.includeHazards) continue;
+
+      const isSmall = t === 'building' || t === 'silo';
+      const areaStr = t === 'measure' || t === 'hazard' || t === 'pin' ? '' : formatArea(item.area_sqm, isSmall);
+      const lenStr = t === 'hazard'
+        ? `Buffer: ${formatLength(item.geojson?.properties?.buffer_m ?? 30.48)}`
+        : t === 'pin'
+        ? ''
+        : formatLength(item.perimeter_m);
+      const extra = [item.roof_type, item.year_built, item.silo_height, item.irrigation].filter(Boolean).join(' | ');
+      rows.push([
+        t.toUpperCase(), item.name, item.subtype, item.construction_type || '',
+        areaStr, lenStr, item.insured_value || 0, item.capacity || '', extra, item.notes || '',
+      ]);
+    }
+
+    const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(f.name || 'farm').replace(/\s+/g, '_')}_schedule.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    document.getElementById('export-modal').classList.add('hidden');
+  }
+
   async function handlePrintReport() {
     const sel = getExportSelection();
     const imgData = await captureMapDataUrl(sel);
     document.getElementById('export-modal').classList.add('hidden');
 
     const f = state.currentFarm;
+    const photos = await api(`/api/farms/${f.id}/photos`).catch(() => []);
     const zones = (f.zones || []).filter((z) => sel.selectedZoneIds.has(z.id));
     const buildings = sel.includeBuildings
       ? (f.features || []).filter((x) => x.feature_type === 'building')
@@ -1199,6 +1806,9 @@
       : [];
     const measures = sel.includeMeasures
       ? (f.features || []).filter((x) => x.feature_type === 'measure')
+      : [];
+    const hazards = sel.includeHazards
+      ? (f.features || []).filter((x) => x.feature_type === 'hazard' || x.feature_type === 'pin')
       : [];
 
     const reportEl = document.getElementById('print-report');
@@ -1336,6 +1946,45 @@
                    .join('')}
                </tbody>
              </table>`
+          : ''
+      }
+      ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
           : ''
       }
     `;
@@ -1476,6 +2125,20 @@
       state.layerVisibility.measures = e.target.checked;
       syncFeatureGroupVisibility();
     });
+    document.getElementById('toggle-hazards').addEventListener('change', (e) => {
+      state.layerVisibility.hazards = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
+    document.getElementById('toggle-pins').addEventListener('change', (e) => {
+      state.layerVisibility.pins = e.target.checked;
+      syncFeatureGroupVisibility();
+    });
+    document.getElementById('toggle-hydro').addEventListener('change', (e) =>
+      setOverlayLayer('hydro', e.target.checked)
+    );
+    document.getElementById('toggle-topo').addEventListener('change', (e) =>
+      setOverlayLayer('topo', e.target.checked)
+    );
 
     document.getElementById('btn-save-notes-modal').addEventListener('click', async () => {
       if (!activeNotesFeatureId) return;
@@ -1550,9 +2213,14 @@
     });
 
     document.getElementById('btn-export-modal').addEventListener('click', openExportModal);
+    document.getElementById('btn-do-csv').addEventListener('click', handleExportCSV);
     document.getElementById('btn-do-png').addEventListener('click', handleExportPNG);
     document.getElementById('btn-do-geojson').addEventListener('click', handleExportGeoJSON);
     document.getElementById('btn-do-print-report').addEventListener('click', handlePrintReport);
+
+    // Snapshots & Audit History
+    document.getElementById('btn-history-modal').addEventListener('click', openHistoryModal);
+    document.getElementById('snapshot-form').addEventListener('submit', handleCreateSnapshot);
 
     // Auth & User Management
     document.getElementById('auth-form').addEventListener('submit', handleAuthSubmit);
@@ -1655,7 +2323,46 @@
             ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-del-user="${u.id}">Remove</button>`
             : `<span class="layer-item-sub">You</span>`
         }
-      `;
+        ${
+        hazards.length
+          ? `<h3>Hazards, Buffers &amp; Site Pins (${hazards.length})</h3>
+             <table class="report-table">
+               <thead><tr><th>Name</th><th>Category</th><th>Buffer / Exposures</th><th>Notes</th></tr></thead>
+               <tbody>
+                 ${hazards
+                   .map((h) => {
+                     const isH = h.feature_type === 'hazard';
+                     const buf = isH ? formatLength(h.geojson?.properties?.buffer_m ?? 30.48) : 'Site Pin';
+                     const exp = isH ? getHazardExposures(h).map((e) => e.name).join(', ') : '';
+                     return `<tr>
+                       <td>${escapeHtml(h.name)}</td>
+                       <td>${escapeHtml(h.subtype)}</td>
+                       <td>${buf}${exp ? ` (Exposures: ${escapeHtml(exp)})` : ''}</td>
+                       <td>${escapeHtml(h.notes || '')}</td>
+                     </tr>`;
+                   })
+                   .join('')}
+               </tbody>
+             </table>`
+          : ''
+      }
+
+      ${
+        photos.length
+          ? `<h3>Site Inspection Photos (${photos.length})</h3>
+             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px">
+               ${photos
+                 .map(
+                   (p) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px">
+                     <img src="${p.data_url}" style="width:100%;height:140px;object-fit:cover;border-radius:4px" />
+                     <div style="font-size:11px;margin-top:4px;color:#334155">${escapeHtml(p.caption || p.filename)}</div>
+                   </div>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+    `;
       const delBtn = row.querySelector('[data-del-user]');
       if (delBtn) {
         delBtn.addEventListener('click', async () => {
@@ -1699,6 +2406,80 @@
 
     setBaseLayer(state.settings.base_layer || 'google_sat');
     await loadFarms();
+  }
+
+  async function openHistoryModal() {
+    if (!state.currentFarm) return;
+    document.getElementById('history-modal').classList.remove('hidden');
+    await Promise.all([loadSnapshotsList(), loadAuditList()]);
+  }
+
+  async function loadSnapshotsList() {
+    const el = document.getElementById('snapshots-list');
+    const snaps = await api(`/api/farms/${state.currentFarm.id}/snapshots`);
+    el.innerHTML = '';
+    if (snaps.length === 0) {
+      el.innerHTML = '<div class="muted-text">No policy snapshots saved yet.</div>';
+      return;
+    }
+    for (const s of snaps) {
+      const b = s.bundle || {};
+      const featCount = (b.features || []).length;
+      const zoneCount = (b.zones || []).length;
+      const totalVal = (b.features || []).reduce((acc, x) => acc + (Number(x.insured_value) || 0), 0);
+      const row = document.createElement('div');
+      row.className = 'layer-item';
+      row.innerHTML = `
+        <div class="layer-item-left">
+          <div>
+            <div class="layer-item-title">${escapeHtml(s.label)}</div>
+            <div class="layer-item-sub">${new Date(s.created_at).toLocaleString()} · ${escapeHtml(s.created_by_name || '')} · ${zoneCount} zones, ${featCount} assets · ${formatCurrency(totalVal)}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-danger-ghost btn-xs">Delete</button>
+      `;
+      row.querySelector('button').onclick = async () => {
+        if (!confirm(`Delete snapshot "${s.label}"?`)) return;
+        await api(`/api/snapshots/${s.id}`, { method: 'DELETE' });
+        await loadSnapshotsList();
+      };
+      el.appendChild(row);
+    }
+  }
+
+  async function loadAuditList() {
+    const el = document.getElementById('audit-list');
+    const logs = await api(`/api/farms/${state.currentFarm.id}/audit`);
+    el.innerHTML = '';
+    if (logs.length === 0) {
+      el.innerHTML = '<div class="muted-text">No activity recorded yet.</div>';
+      return;
+    }
+    for (const l of logs) {
+      const row = document.createElement('div');
+      row.className = 'layer-item';
+      row.innerHTML = `
+        <div class="layer-item-left">
+          <div>
+            <div class="layer-item-title">${escapeHtml(l.action)}</div>
+            <div class="layer-item-sub">${escapeHtml(l.username)} · ${new Date(l.created_at).toLocaleString()}</div>
+          </div>
+        </div>
+      `;
+      el.appendChild(row);
+    }
+  }
+
+  async function handleCreateSnapshot(e) {
+    e.preventDefault();
+    const label = document.getElementById('snapshot-label').value.trim();
+    if (!label) return;
+    await api(`/api/farms/${state.currentFarm.id}/snapshots`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+    document.getElementById('snapshot-label').value = '';
+    await Promise.all([loadSnapshotsList(), loadAuditList()]);
   }
 
   // --- Boot ---

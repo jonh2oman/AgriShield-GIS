@@ -67,6 +67,12 @@ function now_iso(): string {
     return gmdate('Y-m-d\TH:i:s\Z');
 }
 
+function log_audit(PDO $pdo, string $farmId, string $action): void {
+    $user = $_SESSION['username'] ?? 'system';
+    $pdo->prepare('INSERT INTO audit_logs (id, farm_id, username, action, created_at) VALUES (?, ?, ?, ?, ?)')
+        ->execute([uuidv4(), $farmId, $user, substr($action, 0, 255), now_iso()]);
+}
+
 function get_pdo(): PDO {
     static $pdo = null;
     if ($pdo !== null) return $pdo;
@@ -176,6 +182,43 @@ function init_schema(PDO $pdo): void {
         CREATE TABLE IF NOT EXISTS settings (
             `key` VARCHAR(64) PRIMARY KEY,
             `value` LONGTEXT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS photos (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            feature_id VARCHAR(36) DEFAULT NULL,
+            zone_id VARCHAR(36) DEFAULT NULL,
+            filename VARCHAR(255) DEFAULT '',
+            caption VARCHAR(255) DEFAULT '',
+            data_url LONGTEXT NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS snapshots (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            label VARCHAR(255) NOT NULL,
+            created_by_name VARCHAR(191) DEFAULT '',
+            bundle_json LONGTEXT NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id VARCHAR(36) PRIMARY KEY,
+            farm_id VARCHAR(36) NOT NULL,
+            username VARCHAR(191) DEFAULT '',
+            action VARCHAR(255) NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
@@ -642,9 +685,109 @@ if (count($parts) === 2 && $parts[0] === 'features') {
         json_out(200, $row);
     }
     if ($method === 'DELETE') {
+        $stmt = $pdo->prepare('SELECT farm_id, name, feature_type FROM features WHERE id = ?');
+        $stmt->execute([$featId]);
+        $row = $stmt->fetch();
         $pdo->prepare('DELETE FROM features WHERE id = ?')->execute([$featId]);
+        if ($row) {
+            log_audit($pdo, $row['farm_id'], 'Deleted ' . $row['feature_type'] . ': ' . $row['name']);
+        }
         json_out(200, ['deleted' => $featId]);
     }
+}
+
+// Photos: GET/POST /api/farms/<id>/photos
+if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'photos') {
+    require_login();
+    $farmId = $parts[1];
+    if ($method === 'GET') {
+        $featureId = $_GET['feature_id'] ?? '';
+        $zoneId = $_GET['zone_id'] ?? '';
+        if ($featureId !== '') {
+            $stmt = $pdo->prepare('SELECT * FROM photos WHERE farm_id = ? AND feature_id = ? ORDER BY created_at DESC');
+            $stmt->execute([$farmId, $featureId]);
+        } elseif ($zoneId !== '') {
+            $stmt = $pdo->prepare('SELECT * FROM photos WHERE farm_id = ? AND zone_id = ? ORDER BY created_at DESC');
+            $stmt->execute([$farmId, $zoneId]);
+        } else {
+            $stmt = $pdo->prepare('SELECT * FROM photos WHERE farm_id = ? ORDER BY created_at DESC');
+            $stmt->execute([$farmId]);
+        }
+        json_out(200, $stmt->fetchAll());
+    }
+    if ($method === 'POST') {
+        $data = read_json();
+        if (empty($data['data_url'])) json_out(400, ['error' => 'Missing image data']);
+        $photoId = uuidv4();
+        $ts = now_iso();
+        $pdo->prepare('INSERT INTO photos (id, farm_id, feature_id, zone_id, filename, caption, data_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([
+                $photoId,
+                $farmId,
+                !empty($data['feature_id']) ? $data['feature_id'] : null,
+                !empty($data['zone_id']) ? $data['zone_id'] : null,
+                $data['filename'] ?? 'photo.jpg',
+                $data['caption'] ?? '',
+                $data['data_url'],
+                $ts,
+            ]);
+        log_audit($pdo, $farmId, 'Uploaded photo: ' . ($data['caption'] ?: ($data['filename'] ?? 'photo')));
+        $stmt = $pdo->prepare('SELECT * FROM photos WHERE id = ?');
+        $stmt->execute([$photoId]);
+        json_out(201, $stmt->fetch());
+    }
+}
+
+// DELETE /api/photos/<id>
+if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'photos') {
+    require_login();
+    $pdo->prepare('DELETE FROM photos WHERE id = ?')->execute([$parts[1]]);
+    json_out(200, ['deleted' => $parts[1]]);
+}
+
+// Snapshots: GET/POST /api/farms/<id>/snapshots
+if (count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'snapshots') {
+    require_login();
+    $farmId = $parts[1];
+    if ($method === 'GET') {
+        $stmt = $pdo->prepare('SELECT id, farm_id, label, created_by_name, bundle_json, created_at FROM snapshots WHERE farm_id = ? ORDER BY created_at DESC');
+        $stmt->execute([$farmId]);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['bundle'] = json_decode($r['bundle_json'], true);
+            unset($r['bundle_json']);
+        }
+        json_out(200, $rows);
+    }
+    if ($method === 'POST') {
+        $data = read_json();
+        $label = trim((string)($data['label'] ?? ''));
+        if ($label === '') $label = 'Snapshot ' . substr(now_iso(), 0, 10);
+        $bundle = get_farm_bundle($pdo, $farmId);
+        if (!$bundle) json_out(404, ['error' => 'Farm not found']);
+        $snapId = uuidv4();
+        $ts = now_iso();
+        $user = $_SESSION['username'] ?? '';
+        $pdo->prepare('INSERT INTO snapshots (id, farm_id, label, created_by_name, bundle_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$snapId, $farmId, $label, $user, json_encode($bundle), $ts]);
+        log_audit($pdo, $farmId, "Saved policy snapshot: $label");
+        json_out(201, ['id' => $snapId, 'farm_id' => $farmId, 'label' => $label, 'created_by_name' => $user, 'bundle' => $bundle, 'created_at' => $ts]);
+    }
+}
+
+// DELETE /api/snapshots/<id>
+if ($method === 'DELETE' && count($parts) === 2 && $parts[0] === 'snapshots') {
+    require_login();
+    $pdo->prepare('DELETE FROM snapshots WHERE id = ?')->execute([$parts[1]]);
+    json_out(200, ['deleted' => $parts[1]]);
+}
+
+// Audit: GET /api/farms/<id>/audit
+if ($method === 'GET' && count($parts) === 3 && $parts[0] === 'farms' && $parts[2] === 'audit') {
+    require_login();
+    $stmt = $pdo->prepare('SELECT * FROM audit_logs WHERE farm_id = ? ORDER BY created_at DESC LIMIT 100');
+    $stmt->execute([$parts[1]]);
+    json_out(200, $stmt->fetchAll());
 }
 
 json_out(404, ['error' => 'Endpoint not found']);
