@@ -1923,6 +1923,58 @@
     document.getElementById('export-modal').classList.add('hidden');
   }
 
+  async function handleExportPDFMap() {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      alert('PDF library is still loading. Please try again in a moment.');
+      return;
+    }
+    const sel = getExportSelection();
+    const rawDataUrl = await captureMapDataUrl(sel);
+    const dataUrl = await composeBrandedMapPng(rawDataUrl, sel);
+    const img = await loadImageAsync(dataUrl);
+    if (!img) return;
+
+    const sizeKey = document.getElementById('exp-pdf-size').value;
+    const orient = document.getElementById('exp-pdf-orient').value;
+    const sizeDimsIn = {
+      letter: [8.5, 11],
+      legal: [8.5, 14],
+      tabloid: [11, 17],
+      archd: [24, 36],
+      a4: [8.27, 11.69],
+      a3: [11.69, 16.54],
+    };
+    const dims = sizeDimsIn[sizeKey] || [8.5, 11];
+    const pageW = orient === 'landscape' ? Math.max(dims[0], dims[1]) : Math.min(dims[0], dims[1]);
+    const pageH = orient === 'landscape' ? Math.min(dims[0], dims[1]) : Math.max(dims[0], dims[1]);
+
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({
+      orientation: orient,
+      unit: 'in',
+      format: [pageW, pageH],
+    });
+
+    const margin = 0.25;
+    const availW = pageW - margin * 2;
+    const availH = pageH - margin * 2;
+    const imgRatio = img.width / img.height;
+    let drawW = availW;
+    let drawH = drawW / imgRatio;
+    if (drawH > availH) {
+      drawH = availH;
+      drawW = drawH * imgRatio;
+    }
+    const x = (pageW - drawW) / 2;
+    const y = (pageH - drawH) / 2;
+
+    pdf.setFillColor(11, 17, 29);
+    pdf.rect(0, 0, pageW, pageH, 'F');
+    pdf.addImage(dataUrl, 'PNG', x, y, drawW, drawH);
+    pdf.save(`${(state.currentFarm?.name || 'farm').replace(/\s+/g, '_')}_map_${sizeKey}.pdf`);
+    document.getElementById('export-modal').classList.add('hidden');
+  }
+
   function handleExportGeoJSON() {
     const sel = getExportSelection();
     const features = [];
@@ -2586,6 +2638,7 @@
     });
 
     document.getElementById('btn-export-modal').addEventListener('click', openExportModal);
+    document.getElementById('btn-do-pdf-map').addEventListener('click', handleExportPDFMap);
     document.getElementById('btn-do-csv').addEventListener('click', handleExportCSV);
     document.getElementById('btn-do-png').addEventListener('click', handleExportPNG);
     document.getElementById('btn-do-geojson').addEventListener('click', handleExportGeoJSON);

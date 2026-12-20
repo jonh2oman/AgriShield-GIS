@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=21" />
+  <link rel="stylesheet" href="/styles.css?v=22" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -387,8 +387,32 @@
           <div id="export-zones-checklist" class="export-zones-checklist"></div>
         </div>
 
+        <div class="form-row-2" style="margin-bottom:12px">
+          <label>
+            <span>PDF Map Paper Size</span>
+            <select id="exp-pdf-size">
+              <option value="letter">8.5 × 11 in (Letter)</option>
+              <option value="legal">8.5 × 14 in (Legal)</option>
+              <option value="tabloid">11 × 17 in (Tabloid / Ledger)</option>
+              <option value="archd">24 × 36 in (Arch D Poster)</option>
+              <option value="a4">A4 (210 × 297 mm)</option>
+              <option value="a3">A3 (297 × 420 mm)</option>
+            </select>
+          </label>
+          <label>
+            <span>PDF Orientation</span>
+            <select id="exp-pdf-orient">
+              <option value="landscape">Landscape (Recommended)</option>
+              <option value="portrait">Portrait</option>
+            </select>
+          </label>
+        </div>
+
         <div class="export-actions-grid">
-          <button type="button" id="btn-do-print-report" class="btn btn-primary">
+          <button type="button" id="btn-do-pdf-map" class="btn btn-primary">
+            Download PDF Map (Selected Size)
+          </button>
+          <button type="button" id="btn-do-print-report" class="btn btn-secondary">
             Printable Underwriting Report (PDF)
           </button>
           <button type="button" id="btn-do-csv" class="btn btn-secondary">
@@ -918,6 +942,7 @@
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js" crossorigin=""></script>
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
-  <script src="/app.js?v=21"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" crossorigin=""></script>
+  <script src="/app.js?v=22"></script>
 </body>
 </html>
