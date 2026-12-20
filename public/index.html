@@ -15,7 +15,7 @@
   <!-- Leaflet Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" crossorigin="" />
 
-  <link rel="stylesheet" href="/styles.css?v=22" />
+  <link rel="stylesheet" href="/styles.css?v=23" />
 </head>
 <body>
   <div id="app" class="hidden">
@@ -409,8 +409,11 @@
         </div>
 
         <div class="export-actions-grid">
-          <button type="button" id="btn-do-pdf-map" class="btn btn-primary">
-            Download PDF Map (Selected Size)
+          <button type="button" id="btn-open-map-builder" class="btn btn-primary">
+            Open Interactive Map Builder (Drag Title &amp; Legend)
+          </button>
+          <button type="button" id="btn-do-pdf-map" class="btn btn-secondary">
+            Quick Download PDF Map (Selected Size)
           </button>
           <button type="button" id="btn-do-print-report" class="btn btn-secondary">
             Printable Underwriting Report (PDF)
@@ -934,6 +937,64 @@
     </div>
   </div>
 
+  <!-- Interactive Map Builder / Print Composer Modal -->
+  <div id="map-builder-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:1040px;max-height:94vh;display:flex;flex-direction:column">
+      <div class="modal-header">
+        <h3>Interactive Map Builder — Drag Title &amp; Legend</h3>
+        <button type="button" class="btn btn-ghost btn-xs modal-close" data-close="map-builder-modal">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;display:flex;flex-direction:column;gap:10px">
+        <div class="report-controls-bar" style="justify-content:space-between">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <label style="flex-direction:row;align-items:center;gap:6px">
+              <span>Size</span>
+              <select id="mb-size" class="select-input" style="width:auto">
+                <option value="letter">8.5 × 11 in</option>
+                <option value="legal">8.5 × 14 in</option>
+                <option value="tabloid">11 × 17 in</option>
+                <option value="archd">24 × 36 in</option>
+                <option value="a4">A4</option>
+                <option value="a3">A3</option>
+              </select>
+            </label>
+            <label style="flex-direction:row;align-items:center;gap:6px">
+              <span>Orient</span>
+              <select id="mb-orient" class="select-input" style="width:auto">
+                <option value="landscape">Landscape</option>
+                <option value="portrait">Portrait</option>
+              </select>
+            </label>
+            <label class="check-row"><input type="checkbox" id="mb-show-title" checked /><span>Title Card</span></label>
+            <label class="check-row"><input type="checkbox" id="mb-show-legend" checked /><span>Legend</span></label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" id="btn-mb-reset" class="btn btn-ghost btn-sm">Reset Positions</button>
+            <button type="button" id="btn-mb-png" class="btn btn-secondary btn-sm">Download PNG</button>
+            <button type="button" id="btn-mb-pdf" class="btn btn-primary btn-sm">Download PDF</button>
+          </div>
+        </div>
+
+        <div class="mb-stage-wrap">
+          <div id="mb-paper" class="mb-paper">
+            <img id="mb-map-img" src="" alt="Map Preview" draggable="false" />
+            <div id="mb-title-box" class="mb-draggable mb-title-box" title="Drag to reposition Title Card">
+              <img src="logo.jpg" alt="AgriShield" class="mb-logo" />
+              <div>
+                <div id="mb-title-farm" class="mb-title-farm"></div>
+                <div id="mb-title-meta" class="mb-title-meta"></div>
+              </div>
+            </div>
+            <div id="mb-legend-box" class="mb-draggable mb-legend-box" title="Drag to reposition Legend">
+              <div class="mb-legend-hdr">MAP LEGEND</div>
+              <div id="mb-legend-items" class="mb-legend-items"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Printable Report Overlay (hidden unless printing/previewing) -->
   <div id="print-report" class="print-report hidden"></div>
 
@@ -943,6 +1004,6 @@
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" crossorigin=""></script>
-  <script src="/app.js?v=22"></script>
+  <script src="/app.js?v=23"></script>
 </body>
 </html>

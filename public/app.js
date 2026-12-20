@@ -1975,6 +1975,163 @@
     document.getElementById('export-modal').classList.add('hidden');
   }
 
+  // --- Interactive Map Builder / Print Composer ---
+  const PDF_PAGE_DIMS = {
+    letter: [8.5, 11],
+    legal: [8.5, 14],
+    tabloid: [11, 17],
+    archd: [24, 36],
+    a4: [8.27, 11.69],
+    a3: [11.69, 16.54],
+  };
+
+  async function openMapBuilder() {
+    const sel = getExportSelection();
+    const rawDataUrl = await captureMapDataUrl(sel);
+    document.getElementById('export-modal').classList.add('hidden');
+
+    document.getElementById('mb-size').value = document.getElementById('exp-pdf-size').value;
+    document.getElementById('mb-orient').value = document.getElementById('exp-pdf-orient').value;
+    document.getElementById('mb-map-img').src = rawDataUrl;
+
+    const f = state.currentFarm || {};
+    document.getElementById('mb-title-farm').textContent = f.name || 'Farm Map';
+    const metaParts = [
+      'AgriShield GIS',
+      f.work_order_id || '',
+      f.farm_type || '',
+      f.policy_number ? `Policy #${f.policy_number}` : '',
+      new Date().toLocaleDateString(),
+    ].filter(Boolean);
+    document.getElementById('mb-title-meta').textContent = metaParts.join(' · ');
+
+    const legendItems = buildExportLegendItems(sel);
+    const legEl = document.getElementById('mb-legend-items');
+    legEl.innerHTML = legendItems.length
+      ? legendItems
+          .map(
+            (it) => `<div class="mb-leg-row">
+              <span class="mb-leg-swatch" style="background:${it.color}"></span>
+              <span>${escapeHtml(it.label)}</span>
+            </div>`
+          )
+          .join('')
+      : '<div class="muted-text">No layers selected</div>';
+
+    updateMapBuilderPaperSize();
+    resetMapBuilderPositions();
+    document.getElementById('map-builder-modal').classList.remove('hidden');
+  }
+
+  function updateMapBuilderPaperSize() {
+    const sizeKey = document.getElementById('mb-size').value;
+    const orient = document.getElementById('mb-orient').value;
+    const dims = PDF_PAGE_DIMS[sizeKey] || [8.5, 11];
+    const wIn = orient === 'landscape' ? Math.max(dims[0], dims[1]) : Math.min(dims[0], dims[1]);
+    const hIn = orient === 'landscape' ? Math.min(dims[0], dims[1]) : Math.max(dims[0], dims[1]);
+
+    const paper = document.getElementById('mb-paper');
+    const maxW = Math.min(920, window.innerWidth * 0.88);
+    const maxH = Math.min(580, window.innerHeight * 0.66);
+    const scale = Math.min(maxW / wIn, maxH / hIn);
+    paper.style.width = `${Math.round(wIn * scale)}px`;
+    paper.style.height = `${Math.round(hIn * scale)}px`;
+  }
+
+  function resetMapBuilderPositions() {
+    const titleBox = document.getElementById('mb-title-box');
+    const legendBox = document.getElementById('mb-legend-box');
+    titleBox.style.left = '14px';
+    titleBox.style.top = '14px';
+    titleBox.style.right = 'auto';
+    titleBox.style.bottom = 'auto';
+
+    legendBox.style.left = 'auto';
+    legendBox.style.top = 'auto';
+    legendBox.style.right = '14px';
+    legendBox.style.bottom = '14px';
+  }
+
+  function makeBuilderDraggable(el) {
+    let active = null;
+    const start = (clientX, clientY) => {
+      const paper = document.getElementById('mb-paper');
+      const pRect = paper.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      el.style.left = `${eRect.left - pRect.left}px`;
+      el.style.top = `${eRect.top - pRect.top}px`;
+      active = {
+        offsetX: clientX - eRect.left,
+        offsetY: clientY - eRect.top,
+        pRect,
+        eW: eRect.width,
+        eH: eRect.height,
+      };
+    };
+    const move = (clientX, clientY) => {
+      if (!active) return;
+      const x = Math.max(4, Math.min(active.pRect.width - active.eW - 4, clientX - active.pRect.left - active.offsetX));
+      const y = Math.max(4, Math.min(active.pRect.height - active.eH - 4, clientY - active.pRect.top - active.offsetY));
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+    };
+    el.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      start(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', (e) => move(e.clientX, e.clientY));
+    window.addEventListener('mouseup', () => { active = null; });
+    el.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      if (t) start(t.clientX, t.clientY);
+    }, { passive: true });
+    window.addEventListener('touchmove', (e) => {
+      if (!active) return;
+      const t = e.touches[0];
+      if (t) move(t.clientX, t.clientY);
+    }, { passive: true });
+    window.addEventListener('touchend', () => { active = null; });
+  }
+
+  async function captureBuilderPngDataUrl() {
+    const paper = document.getElementById('mb-paper');
+    const canvas = await html2canvas(paper, {
+      useCORS: true,
+      allowTaint: false,
+      backgroundColor: '#0b0f17',
+      scale: 3,
+    });
+    return canvas.toDataURL('image/png');
+  }
+
+  async function downloadBuilderPNG() {
+    const dataUrl = await captureBuilderPngDataUrl();
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${(state.currentFarm?.name || 'farm').replace(/\s+/g, '_')}_custom_map.png`;
+    a.click();
+  }
+
+  async function downloadBuilderPDF() {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      alert('PDF library is still loading. Please try again in a moment.');
+      return;
+    }
+    const dataUrl = await captureBuilderPngDataUrl();
+    const sizeKey = document.getElementById('mb-size').value;
+    const orient = document.getElementById('mb-orient').value;
+    const dims = PDF_PAGE_DIMS[sizeKey] || [8.5, 11];
+    const pageW = orient === 'landscape' ? Math.max(dims[0], dims[1]) : Math.min(dims[0], dims[1]);
+    const pageH = orient === 'landscape' ? Math.min(dims[0], dims[1]) : Math.max(dims[0], dims[1]);
+
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ orientation: orient, unit: 'in', format: [pageW, pageH] });
+    pdf.addImage(dataUrl, 'PNG', 0, 0, pageW, pageH);
+    pdf.save(`${(state.currentFarm?.name || 'farm').replace(/\s+/g, '_')}_map_${sizeKey}.pdf`);
+  }
+
   function handleExportGeoJSON() {
     const sel = getExportSelection();
     const features = [];
@@ -2638,7 +2795,23 @@
     });
 
     document.getElementById('btn-export-modal').addEventListener('click', openExportModal);
+    document.getElementById('btn-open-map-builder').addEventListener('click', openMapBuilder);
     document.getElementById('btn-do-pdf-map').addEventListener('click', handleExportPDFMap);
+
+    // Interactive Map Builder Controls
+    makeBuilderDraggable(document.getElementById('mb-title-box'));
+    makeBuilderDraggable(document.getElementById('mb-legend-box'));
+    document.getElementById('mb-size').addEventListener('change', updateMapBuilderPaperSize);
+    document.getElementById('mb-orient').addEventListener('change', updateMapBuilderPaperSize);
+    document.getElementById('mb-show-title').addEventListener('change', (e) => {
+      document.getElementById('mb-title-box').classList.toggle('hidden', !e.target.checked);
+    });
+    document.getElementById('mb-show-legend').addEventListener('change', (e) => {
+      document.getElementById('mb-legend-box').classList.toggle('hidden', !e.target.checked);
+    });
+    document.getElementById('btn-mb-reset').addEventListener('click', resetMapBuilderPositions);
+    document.getElementById('btn-mb-png').addEventListener('click', downloadBuilderPNG);
+    document.getElementById('btn-mb-pdf').addEventListener('click', downloadBuilderPDF);
     document.getElementById('btn-do-csv').addEventListener('click', handleExportCSV);
     document.getElementById('btn-do-png').addEventListener('click', handleExportPNG);
     document.getElementById('btn-do-geojson').addEventListener('click', handleExportGeoJSON);
