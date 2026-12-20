@@ -2222,6 +2222,16 @@
       btnRight.textContent = collapsed ? '◀' : '▶';
       setTimeout(() => map && map.invalidateSize(), 220);
     });
+    document.getElementById('btn-close-left-mobile').addEventListener('click', () => {
+      leftSb.classList.add('collapsed');
+      btnLeft.textContent = '▶';
+      setTimeout(() => map && map.invalidateSize(), 220);
+    });
+    document.getElementById('btn-close-right-mobile').addEventListener('click', () => {
+      rightSb.classList.add('collapsed');
+      btnRight.textContent = '◀';
+      setTimeout(() => map && map.invalidateSize(), 220);
+    });
 
     // Collapsible sections inside Right Sidebar
     rightSb.querySelectorAll('.panel-section:not(.inspector-section) .section-header').forEach((hdr) => {

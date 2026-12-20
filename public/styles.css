@@ -898,8 +898,29 @@ path.leaflet-interactive:focus {
   .print-report { position: static; padding: 0; }
 }
 
+.mobile-drawer-bar {
+  display: none;
+}
+
 /* --- Responsive & Mobile / Tablet Layout --- */
 @media (max-width: 900px) {
+  .mobile-drawer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    backdrop-filter: blur(12px);
+  }
   .topbar {
     height: auto;
     flex-wrap: wrap;
