@@ -331,7 +331,7 @@
       zoom: 16,
       maxZoom: 22,
       zoomControl: true,
-      preferCanvas: false,
+      preferCanvas: true,
     });
 
     buildingsGroup.addTo(map);
@@ -1759,20 +1759,163 @@
 
   async function captureMapDataUrl(sel) {
     return withExportVisibility(sel, async () => {
+      // Wait an extra animation frame so Leaflet Canvas redraws cleanly
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 150)));
       const mapEl = document.getElementById('map');
       const canvas = await html2canvas(mapEl, {
         useCORS: true,
         allowTaint: false,
         backgroundColor: '#0b0f17',
         scale: 2,
+        ignoreElements: (el) => el.classList && el.classList.contains('leaflet-control-zoom'),
       });
       return canvas.toDataURL('image/png');
     });
   }
 
+  function loadImageAsync(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  function buildExportLegendItems(sel) {
+    const items = [];
+    const f = state.currentFarm;
+    const feats = f?.features || [];
+    const zones = (f?.zones || []).filter((z) => sel.selectedZoneIds.has(z.id));
+
+    for (const z of zones) {
+      items.push({ color: z.color || '#f59e0b', dashed: true, label: `${z.name} (${z.risk_tier} Risk)` });
+    }
+    if (sel.includeBuildings) {
+      const bCount = feats.filter((x) => x.feature_type === 'building').length;
+      const sCount = feats.filter((x) => x.feature_type === 'silo').length;
+      if (bCount) items.push({ color: '#3b82f6', label: `Buildings (${bCount})` });
+      if (sCount) items.push({ color: '#06b6d4', label: `Silos & Grain Bins (${sCount})` });
+    }
+    if (sel.includeFields) {
+      const flCount = feats.filter((x) => x.feature_type === 'field').length;
+      if (flCount) items.push({ color: '#22c55e', label: `Fields & Parcels (${flCount})` });
+    }
+    if (sel.includeBoundaries) {
+      const bdCount = feats.filter((x) => x.feature_type === 'boundary').length;
+      if (bdCount) items.push({ color: '#a855f7', label: `Property Borders (${bdCount})` });
+    }
+    if (sel.includeMeasures) {
+      const mCount = feats.filter((x) => x.feature_type === 'measure').length;
+      if (mCount) items.push({ color: '#f43f5e', dashed: true, label: `Distance Measurements (${mCount})` });
+    }
+    if (sel.includeHazards) {
+      const hCount = feats.filter((x) => x.feature_type === 'hazard').length;
+      const pCount = feats.filter((x) => x.feature_type === 'pin').length;
+      if (hCount) items.push({ color: '#f97316', dashed: true, label: `Hazards & Buffers (${hCount})` });
+      if (pCount) {
+        const pinTypes = Array.from(new Set(feats.filter((x) => x.feature_type === 'pin').map((x) => x.subtype))).slice(0, 4);
+        items.push({ color: '#eab308', label: `Site Pins (${pCount}${pinTypes.length ? ': ' + pinTypes.join(', ') : ''})` });
+      }
+    }
+    return items;
+  }
+
+  async function composeBrandedMapPng(rawDataUrl, sel) {
+    const mapImg = await loadImageAsync(rawDataUrl);
+    if (!mapImg) return rawDataUrl;
+
+    const logoImg = await loadImageAsync('logo.jpg');
+    const f = state.currentFarm || {};
+    const headerH = 116;
+    const w = mapImg.width;
+    const h = mapImg.height + headerH;
+
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+
+    // Header Bar
+    ctx.fillStyle = '#0b111d';
+    ctx.fillRect(0, 0, w, headerH);
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, headerH - 1);
+    ctx.lineTo(w, headerH - 1);
+    ctx.stroke();
+
+    // Logo + AgriShield GIS
+    const padX = 28;
+    if (logoImg) {
+      ctx.drawImage(logoImg, padX, 20, 74, 74);
+    }
+    const textX = logoImg ? padX + 92 : padX;
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 30px Inter, -apple-system, sans-serif';
+    ctx.fillText(f.name || 'Farm Map', textX, 52);
+
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '600 20px Inter, -apple-system, sans-serif';
+    const metaParts = [
+      'AgriShield GIS',
+      f.work_order_id || '',
+      f.farm_type || '',
+      f.policy_number ? `Policy #${f.policy_number}` : '',
+      new Date().toLocaleDateString(),
+    ].filter(Boolean);
+    ctx.fillText(metaParts.join('  ·  '), textX, 86);
+
+    // Draw Map
+    ctx.drawImage(mapImg, 0, headerH);
+
+    // Legend Overlay (Bottom-Right)
+    const legendItems = buildExportLegendItems(sel);
+    if (legendItems.length > 0) {
+      const rowH = 34;
+      const boxW = Math.min(540, Math.max(340, w * 0.34));
+      const boxH = 54 + legendItems.length * rowH + 14;
+      const bx = w - boxW - 24;
+      const by = h - boxH - 36;
+
+      ctx.fillStyle = 'rgba(11, 17, 29, 0.88)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bx, by, boxW, boxH, 12);
+      else ctx.rect(bx, by, boxW, boxH);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = 'bold 20px Inter, -apple-system, sans-serif';
+      ctx.fillText('MAP LEGEND', bx + 18, by + 34);
+
+      legendItems.forEach((it, idx) => {
+        const ry = by + 62 + idx * rowH;
+        ctx.fillStyle = it.color;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(bx + 18, ry - 16, 20, 20);
+        ctx.strokeRect(bx + 18, ry - 16, 20, 20);
+
+        ctx.fillStyle = '#f1f5f9';
+        ctx.font = '500 19px Inter, -apple-system, sans-serif';
+        const maxChars = 44;
+        const txt = it.label.length > maxChars ? it.label.slice(0, maxChars - 1) + '…' : it.label;
+        ctx.fillText(txt, bx + 48, ry);
+      });
+    }
+
+    return out.toDataURL('image/png');
+  }
+
   async function handleExportPNG() {
     const sel = getExportSelection();
-    const dataUrl = await captureMapDataUrl(sel);
+    const rawDataUrl = await captureMapDataUrl(sel);
+    const dataUrl = await composeBrandedMapPng(rawDataUrl, sel);
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = `${(state.currentFarm?.name || 'farm').replace(/\s+/g, '_')}_map.png`;
