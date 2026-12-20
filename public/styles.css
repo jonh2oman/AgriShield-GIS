@@ -897,3 +897,94 @@ path.leaflet-interactive:focus {
   .report-toolbar { display: none !important; }
   .print-report { position: static; padding: 0; }
 }
+
+/* --- Responsive & Mobile / Tablet Layout --- */
+@media (max-width: 900px) {
+  .topbar {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .brand {
+    min-width: 0;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .search-bar {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .topbar-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .left-sidebar,
+  .right-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    z-index: 1500;
+    width: min(88vw, 330px);
+    min-width: 0;
+    background: rgba(11, 17, 29, 0.94);
+    box-shadow: 0 0 36px rgba(0, 0, 0, 0.7);
+  }
+
+  .left-sidebar { left: 0; }
+  .right-sidebar { right: 0; }
+
+  .sidebar.collapsed {
+    width: 0 !important;
+    transform: translateX(-100%);
+  }
+
+  .right-sidebar.collapsed {
+    transform: translateX(100%);
+  }
+
+  .sidebar-toggle-btn {
+    width: 28px;
+    height: 54px;
+    font-size: 13px;
+  }
+
+  .draw-toolbar {
+    left: 50px;
+    top: 8px;
+    max-width: calc(100% - 60px);
+    padding: 5px 6px;
+    gap: 4px;
+  }
+
+  .draw-btn {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+
+  .modal {
+    max-width: 96vw !important;
+    max-height: 92dvh !important;
+  }
+
+  .rep-preview-body {
+    overflow-x: auto;
+  }
+
+  .map-hud {
+    font-size: 10px;
+    gap: 8px;
+    padding: 3px 7px;
+  }
+
+  #hud-coords {
+    display: none;
+  }
+}

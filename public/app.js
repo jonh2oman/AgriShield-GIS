@@ -1073,6 +1073,14 @@
     const meas = document.getElementById('inspector-measurements');
     panel.classList.remove('hidden');
 
+    if (window.innerWidth <= 900) {
+      const rightSb = document.querySelector('.right-sidebar');
+      if (rightSb.classList.contains('collapsed')) {
+        rightSb.classList.remove('collapsed');
+        document.getElementById('btn-toggle-right').textContent = '▶';
+      }
+    }
+
     if (kind === 'zone') {
       const z = state.currentFarm.zones.find((x) => x.id === id);
       if (!z) return;
@@ -2237,26 +2245,38 @@
 
     const dragHandle = document.getElementById('draw-drag-handle');
     let dragState = null;
-    dragHandle.addEventListener('mousedown', (e) => {
-      e.preventDefault();
+    const startDrag = (clientX, clientY) => {
       const mapRect = document.getElementById('map-container').getBoundingClientRect();
       const barRect = drawBar.getBoundingClientRect();
       dragState = {
-        offsetX: e.clientX - barRect.left,
-        offsetY: e.clientY - barRect.top,
+        offsetX: clientX - barRect.left,
+        offsetY: clientY - barRect.top,
         mapRect,
       };
-    });
-    window.addEventListener('mousemove', (e) => {
+    };
+    const moveDrag = (clientX, clientY) => {
       if (!dragState) return;
-      const x = Math.max(8, Math.min(dragState.mapRect.width - 80, e.clientX - dragState.mapRect.left - dragState.offsetX));
-      const y = Math.max(8, Math.min(dragState.mapRect.height - 44, e.clientY - dragState.mapRect.top - dragState.offsetY));
+      const x = Math.max(8, Math.min(dragState.mapRect.width - 80, clientX - dragState.mapRect.left - dragState.offsetX));
+      const y = Math.max(8, Math.min(dragState.mapRect.height - 44, clientY - dragState.mapRect.top - dragState.offsetY));
       drawBar.style.left = `${x}px`;
       drawBar.style.top = `${y}px`;
+    };
+    dragHandle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      startDrag(e.clientX, e.clientY);
     });
-    window.addEventListener('mouseup', () => {
-      dragState = null;
-    });
+    window.addEventListener('mousemove', (e) => moveDrag(e.clientX, e.clientY));
+    window.addEventListener('mouseup', () => { dragState = null; });
+    dragHandle.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      if (t) startDrag(t.clientX, t.clientY);
+    }, { passive: true });
+    window.addEventListener('touchmove', (e) => {
+      if (!dragState) return;
+      const t = e.touches[0];
+      if (t) moveDrag(t.clientX, t.clientY);
+    }, { passive: true });
+    window.addEventListener('touchend', () => { dragState = null; });
 
     // Base Layer & Layer Toggles
     document.getElementById('base-layer-select').addEventListener('change', async (e) => {
@@ -2719,13 +2739,15 @@
     if (prefs.units) state.settings.units = prefs.units;
     if (prefs.base_layer) state.settings.base_layer = prefs.base_layer;
 
-    if (applyLayout && prefs.layout) {
+    if (applyLayout) {
+      const isMobile = window.innerWidth <= 900;
+      const layout = isMobile ? 'both_collapsed' : (prefs.layout || 'both_open');
       const leftSb = document.querySelector('.left-sidebar');
       const rightSb = document.querySelector('.right-sidebar');
       const btnLeft = document.getElementById('btn-toggle-left');
       const btnRight = document.getElementById('btn-toggle-right');
-      const hideLeft = prefs.layout === 'left_collapsed' || prefs.layout === 'both_collapsed';
-      const hideRight = prefs.layout === 'right_collapsed' || prefs.layout === 'both_collapsed';
+      const hideLeft = layout === 'left_collapsed' || layout === 'both_collapsed';
+      const hideRight = layout === 'right_collapsed' || layout === 'both_collapsed';
       leftSb.classList.toggle('collapsed', hideLeft);
       rightSb.classList.toggle('collapsed', hideRight);
       btnLeft.textContent = hideLeft ? '▶' : '◀';
