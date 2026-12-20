@@ -1822,13 +1822,55 @@
     return items;
   }
 
-  async function composeBrandedMapPng(rawDataUrl, sel) {
-    const mapImg = await loadImageAsync(rawDataUrl);
+  async function cropDataUrlToAspect(rawDataUrl, targetAspect) {
+    const img = await loadImageAsync(rawDataUrl);
+    if (!img || !targetAspect || targetAspect <= 0) return rawDataUrl;
+    const srcAspect = img.width / img.height;
+    if (Math.abs(srcAspect - targetAspect) < 0.005) return rawDataUrl;
+
+    let sx = 0;
+    let sy = 0;
+    let sw = img.width;
+    let sh = img.height;
+    if (srcAspect > targetAspect) {
+      sw = Math.max(1, Math.round(img.height * targetAspect));
+      sx = Math.round((img.width - sw) / 2);
+    } else {
+      sh = Math.max(1, Math.round(img.width / targetAspect));
+      sy = Math.round((img.height - sh) / 2);
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    return canvas.toDataURL('image/png');
+  }
+
+  async function composeBrandedMapPng(rawDataUrl, sel, targetPageAspect = null) {
+    let mapImg = await loadImageAsync(rawDataUrl);
     if (!mapImg) return rawDataUrl;
+
+    const headerH = 116;
+    if (targetPageAspect && targetPageAspect > 0) {
+      const currentFullAspect = mapImg.width / (mapImg.height + headerH);
+      let mapTargetAspect;
+      if (currentFullAspect > targetPageAspect) {
+        const targetW = Math.max(120, Math.round((mapImg.height + headerH) * targetPageAspect));
+        mapTargetAspect = targetW / mapImg.height;
+      } else {
+        const targetTotalH = Math.round(mapImg.width / targetPageAspect);
+        const targetMapH = Math.max(120, targetTotalH - headerH);
+        mapTargetAspect = mapImg.width / targetMapH;
+      }
+      const croppedUrl = await cropDataUrlToAspect(rawDataUrl, mapTargetAspect);
+      const croppedImg = await loadImageAsync(croppedUrl);
+      if (croppedImg) mapImg = croppedImg;
+    }
 
     const logoImg = await loadImageAsync('logo.jpg');
     const f = state.currentFarm || {};
-    const headerH = 116;
     const w = mapImg.width;
     const h = mapImg.height + headerH;
 
@@ -1928,12 +1970,6 @@
       alert('PDF library is still loading. Please try again in a moment.');
       return;
     }
-    const sel = getExportSelection();
-    const rawDataUrl = await captureMapDataUrl(sel);
-    const dataUrl = await composeBrandedMapPng(rawDataUrl, sel);
-    const img = await loadImageAsync(dataUrl);
-    if (!img) return;
-
     const sizeKey = document.getElementById('exp-pdf-size').value;
     const orient = document.getElementById('exp-pdf-orient').value;
     const sizeDimsIn = {
@@ -1947,6 +1983,15 @@
     const dims = sizeDimsIn[sizeKey] || [8.5, 11];
     const pageW = orient === 'landscape' ? Math.max(dims[0], dims[1]) : Math.min(dims[0], dims[1]);
     const pageH = orient === 'landscape' ? Math.min(dims[0], dims[1]) : Math.max(dims[0], dims[1]);
+    const margin = 0.25;
+    const availW = pageW - margin * 2;
+    const availH = pageH - margin * 2;
+
+    const sel = getExportSelection();
+    const rawDataUrl = await captureMapDataUrl(sel);
+    const dataUrl = await composeBrandedMapPng(rawDataUrl, sel, availW / availH);
+    const img = await loadImageAsync(dataUrl);
+    if (!img) return;
 
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({
@@ -1955,9 +2000,6 @@
       format: [pageW, pageH],
     });
 
-    const margin = 0.25;
-    const availW = pageW - margin * 2;
-    const availH = pageH - margin * 2;
     const imgRatio = img.width / img.height;
     let drawW = availW;
     let drawH = drawW / imgRatio;
@@ -1985,14 +2027,16 @@
     a3: [11.69, 16.54],
   };
 
+  let mbRawMapDataUrl = null;
+
   async function openMapBuilder() {
     const sel = getExportSelection();
     const rawDataUrl = await captureMapDataUrl(sel);
+    mbRawMapDataUrl = rawDataUrl;
     document.getElementById('export-modal').classList.add('hidden');
 
     document.getElementById('mb-size').value = document.getElementById('exp-pdf-size').value;
     document.getElementById('mb-orient').value = document.getElementById('exp-pdf-orient').value;
-    document.getElementById('mb-map-img').src = rawDataUrl;
 
     const f = state.currentFarm || {};
     document.getElementById('mb-title-farm').textContent = f.name || 'Farm Map';
@@ -2018,12 +2062,12 @@
           .join('')
       : '<div class="muted-text">No layers selected</div>';
 
-    updateMapBuilderPaperSize();
+    await updateMapBuilderPaperSize();
     resetMapBuilderPositions();
     document.getElementById('map-builder-modal').classList.remove('hidden');
   }
 
-  function updateMapBuilderPaperSize() {
+  async function updateMapBuilderPaperSize() {
     const sizeKey = document.getElementById('mb-size').value;
     const orient = document.getElementById('mb-orient').value;
     const dims = PDF_PAGE_DIMS[sizeKey] || [8.5, 11];
@@ -2036,6 +2080,10 @@
     const scale = Math.min(maxW / wIn, maxH / hIn);
     paper.style.width = `${Math.round(wIn * scale)}px`;
     paper.style.height = `${Math.round(hIn * scale)}px`;
+
+    if (mbRawMapDataUrl) {
+      document.getElementById('mb-map-img').src = await cropDataUrlToAspect(mbRawMapDataUrl, wIn / hIn);
+    }
   }
 
   function resetMapBuilderPositions() {
